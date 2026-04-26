@@ -1,0 +1,4 @@
+User-Agent: *
+Disallow:
+Sitemap: http://yourbiblebook.ru/sitemap.xml
+Host: yourbiblebook.ru
