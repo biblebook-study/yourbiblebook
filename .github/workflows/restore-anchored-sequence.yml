@@ -1,0 +1,88 @@
+name: Restore anchored Ezekiel sequences
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/restore-anchored-sequence.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: illustration-content-anchors
+          run-id: 47526586548
+          github-token: ${{ github.token }}
+          path: /tmp/anchors
+      - uses: actions/download-artifact@v4
+        with:
+          name: ezekiel-sequence-evidence
+          run-id: 47526463028
+          github-token: ${{ github.token }}
+          path: /tmp/evidence
+      - run: |
+          pip install Pillow
+          python3 - <<'PY'
+          import json,io,urllib.request,hashlib,time
+          from pathlib import Path
+          from collections import defaultdict
+          from PIL import Image,ImageChops
+          anchors=json.loads(Path('/tmp/anchors/report.json').read_text())
+          rows=json.loads(Path('/tmp/evidence/report.json').read_text())
+          expected={'41':14,'42':9,'48':9,'appendix':7}
+          for n,count in expected.items():
+              a=[x for x in anchors if x['chapter']==n]
+              assert len(a)==count and all(x['mean_pixel_error']==0 for x in a)
+          groups=defaultdict(list)
+          for r in rows:
+              if r['chapter'] in expected: groups[r['path']].append(r)
+          report=[]
+          for path,rs in groups.items():
+              p=Path(path)
+              if p.exists(): continue
+              assert path.startswith('_s/i/u/') and '..' not in p.parts
+              try:
+                  files=[]
+                  for r in rs:
+                      u=r['source']
+                      assert u.startswith('https://image.jimcdn.com/')
+                      with urllib.request.urlopen(urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0'}),timeout=30) as f: data=f.read()
+                      im=Image.open(io.BytesIO(data))
+                      assert im.format=={'.jpg':'JPEG','.jpeg':'JPEG','.png':'PNG'}[p.suffix.lower()]
+                      im.verify()
+                      files.append(data)
+                  first=Image.open(io.BytesIO(files[0])).convert('RGB')
+                  for data in files[1:]:
+                      other=Image.open(io.BytesIO(data)).convert('RGB')
+                      assert first.size==other.size and ImageChops.difference(first,other).getbbox() is None,'Repeated path has differing content'
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  p.write_bytes(files[0])
+                  report.append(dict(path=path,sources=[r['source'] for r in rs],sha256=hashlib.sha256(files[0]).hexdigest()))
+                  print('RESTORED',path)
+              except Exception as e: print('UNRESOLVED',path,e)
+              time.sleep(1)
+          Path('/tmp/anchored-restoration.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('Restored',len(report))
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add _s/i/u/
+          if ! git diff --cached --quiet; then
+            git commit -m "Restore illustrations from content anchored Jimdo sequences"
+            git pull --rebase origin study
+            git push origin HEAD:study
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: anchored-restoration-provenance
+          path: /tmp/anchored-restoration.json
