@@ -1,0 +1,70 @@
+name: Install verified archived images
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/install-cdx-images.yml'
+permissions:
+  contents: write
+  actions: read
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: original-image-cdx-report
+          run-id: 47516919104
+          github-token: ${{ github.token }}
+          path: /tmp/cdx
+      - run: |
+          python3 - <<'PY'
+          import json,hashlib,base64,time,subprocess
+          from pathlib import Path
+          from urllib.request import urlopen,Request
+          from urllib.parse import urlsplit
+          records=json.loads(Path('/tmp/cdx/wayback-images-search.json').read_text())
+          original=set(subprocess.check_output(['git','ls-tree','-r','--name-only','-z','517c12ed0ba0c2b5f6a1922b3d91b0de01e9d5a2']).decode().split('\0'))
+          report=[]
+          for r in sorted(records,key=lambda r:Path(r['path']).exists()):
+              p=Path(r['path'])
+              if str(p) in original or not str(p).startswith('_s/i/u/') or '..' in p.parts: continue
+              if not r['captures']: continue
+              for c in r['captures'][:2]:
+                  u=c['archive']
+                  if urlsplit(u).hostname!='web.archive.org': continue
+                  try:
+                      with urlopen(Request(u,headers={'User-Agent':'Mozilla/5.0'}),timeout=15) as resp: data=resp.read(20000000)
+                      digest=base64.b32encode(hashlib.sha1(data).digest()).decode()
+                      if digest!=c['digest'] or not data.startswith((b'\xff\xd8\xff',b'\x89PNG\r\n\x1a\n',b'GIF8')): raise ValueError('Digest or image format mismatch')
+                      existed=p.exists()
+                      p.parent.mkdir(parents=True,exist_ok=True); p.write_bytes(data)
+                      report.append(dict(path=str(p),source=u,digest=digest,replaced=existed))
+                      print('VERIFIED',p,'replaced' if existed else 'new',flush=True)
+                      break
+                  except Exception as e: print('ERROR',p,e,flush=True)
+                  finally: time.sleep(2)
+              Path('/tmp/verified.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          Path('/tmp/verified.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('New:',sum(not r['replaced'] for r in report),'Replaced:',sum(r['replaced'] for r in report))
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git add -- _s/i/u/
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Restore digest-verified original archived images'
+            git push origin HEAD:study
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verified-archive-restoration
+          path: /tmp/verified.json
