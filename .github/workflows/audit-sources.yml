@@ -1,0 +1,61 @@
+name: Audit author sources
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/audit-sources.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Retrieve source indexes
+        run: |
+          mkdir -p /tmp/author-sources
+          for source in jimdo archive; do
+            case "$source" in
+              jimdo) url='https://yourbiblebook.jimdofree.com/' ;;
+              archive) url='https://web.archive.org/web/20221007050213/http://yourbiblebook.ru/' ;;
+            esac
+            if curl --fail --location --max-time 60 --retry 1 "$url" -o "/tmp/author-sources/$source.html"; then
+              echo "$source retrieved"
+            else
+              echo "::warning::$source unavailable"
+            fi
+          done
+          python3 - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          import json
+          class Links(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.links = []
+                  self.current = None
+              def handle_starttag(self, tag, attrs):
+                  if tag == 'a':
+                      self.current = [dict(attrs).get('href', ''), '']
+              def handle_data(self, data):
+                  if self.current is not None:
+                      self.current[1] += data
+              def handle_endtag(self, tag):
+                  if tag == 'a' and self.current is not None:
+                      self.links.append(self.current)
+                      self.current = None
+          for path in Path('/tmp/author-sources').glob('*.html'):
+              p = Links()
+              p.feed(path.read_text(encoding='utf-8', errors='replace'))
+              path.with_suffix('.json').write_text(json.dumps(p.links, ensure_ascii=False, indent=2))
+              print(path.name, len(p.links), 'links')
+              for url, title in p.links:
+                  if title.strip():
+                      print(title.strip(), url)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: author-source-indexes
+          path: /tmp/author-sources/
+          if-no-files-found: warn
