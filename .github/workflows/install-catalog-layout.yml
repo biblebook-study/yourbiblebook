@@ -1,0 +1,71 @@
+name: Restore catalog layout originals
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/install-catalog-layout.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: archive-host-catalog-matches
+          run-id: 47531699063
+          github-token: ${{ github.token }}
+          path: /tmp/catalog
+      - run: |
+          pip install pillow
+          mkdir -p /tmp/recovered-layout
+          python3 - <<'PY'
+          import json,urllib.request,hashlib,base64,io,time
+          from pathlib import Path
+          from PIL import Image
+          rows=json.loads(Path('/tmp/catalog/report.json').read_text())
+          records={r['path']:r['capture'] for r in rows if r['path'].startswith('_s/i/u/pic/')}
+          report=[]
+          for path,(ts,url,mime,digest,length) in records.items():
+              if Path(path).exists(): continue
+              for mode in ['id_','']:
+                  archive='https://web.archive.org/web/'+ts+mode+'/'+url
+                  try:
+                      req=urllib.request.Request(archive,headers={'User-Agent':'Author website preservation audit'})
+                      with urllib.request.urlopen(req,timeout=35) as r: data=r.read(10000000)
+                      actual=base64.b32encode(hashlib.sha1(data).digest()).decode()
+                      if actual!=digest: raise ValueError('digest mismatch')
+                      with Image.open(io.BytesIO(data)) as im:
+                          if im.format!='JPEG': raise ValueError('not JPEG')
+                          im.load()
+                      p=Path(path);p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data)
+                      report.append(dict(path=path,archive=archive,digest=digest,size=len(data)))
+                      print('RESTORED',path,len(data),flush=True)
+                      break
+                  except Exception as e: print('REPLAY ERROR',path,mode,str(e),flush=True)
+                  time.sleep(3)
+              time.sleep(3)
+          Path('/tmp/recovered-layout/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('RESTORED COUNT',len(report))
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add _s/i/u/pic/
+          if ! git diff --cached --quiet; then
+            git commit -m "Restore verified original layout images from archive catalog"
+            git pull --rebase origin study
+            git push origin HEAD:study
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: catalog-layout-provenance
+          path: /tmp/recovered-layout/
