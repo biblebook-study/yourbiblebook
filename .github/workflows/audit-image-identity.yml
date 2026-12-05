@@ -1,0 +1,69 @@
+name: Audit image identity and placement
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-image-identity.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          pip install beautifulsoup4 pillow
+          mkdir -p /tmp/image-identity
+          python3 - <<'PY'
+          import hashlib,json,subprocess,re
+          from pathlib import Path
+          from collections import defaultdict
+          from urllib.parse import unquote
+          from bs4 import BeautifulSoup
+          from PIL import Image
+          original='517c12ed0ba0c2b5f6a1922b3d91b0de01e9d5a2'
+          names=defaultdict(list); hashes=defaultdict(list); files={}
+          for p in Path('.').rglob('*'):
+              if not p.is_file() or '.git' in p.parts: continue
+              try:
+                  with Image.open(p) as im: size=im.size
+              except Exception: continue
+              h=hashlib.sha256(p.read_bytes()).hexdigest()
+              files[str(p)]={'sha256':h,'size':size}
+              names[p.name.casefold()].append(str(p)); hashes[h].append(str(p))
+          rows=[]; missing=[]
+          def extract(s):
+              soup=BeautifulSoup(s,'html.parser')
+              result=[]
+              for e in soup.select('img, [style]'):
+                  urls=([e.get('src')] if e.name=='img' and e.get('src') else [])+re.findall(r'url\(([^)]+)\)',e.get('style',''))
+                  for u in urls:
+                      p=unquote(u.strip().strip('"'+chr(39)))
+                      if not p.startswith('_s/i/'): continue
+                      role='slider' if e.find_parent(id='slider-box') else 'logo' if e.find_parent(class_='block-type-logo') else 'top-background' if 'block-type-mainimg' in e.get('class',[]) else 'content'
+                      result.append({'role':role,'path':p,'identity':files.get(p)})
+              return result
+          for p in sorted(Path('.').glob('*.html')):
+              try: s=p.read_text()
+              except UnicodeError: continue
+              old=subprocess.check_output(['git','show',original+':'+str(p)]).decode()
+              a,b=extract(old),extract(s)
+              rows.append({'page':str(p),'original':a,'study':b,'same_placement':[(x['role'],x['path']) for x in a]==[(x['role'],x['path']) for x in b]})
+              missing.extend({'page':str(p),**x} for x in b if not x['identity'])
+          report={'pages':rows,'files':files,'duplicate_names':{k:v for k,v in names.items() if len(v)>1},'identical_hashes':{k:v for k,v in hashes.items() if len(v)>1},'missing':missing}
+          Path('/tmp/image-identity/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('PAGES',len(rows),'IMAGES',len(files),'DUPLICATE NAMES',len(report['duplicate_names']),'IDENTICAL HASH GROUPS',len(report['identical_hashes']),'MISSING REFERENCES',len(missing),'CHANGED PLACEMENTS',sum(not r['same_placement'] for r in rows))
+          for r in rows:
+              if r['page']=='index.html' or r['page'].startswith('chast-') or r['page']=='kniga-zakharii-3.html': print('DETAIL',json.dumps(r['study'],ensure_ascii=False))
+          assert len(rows)==307
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: image-identity-report
+          path: /tmp/image-identity/
