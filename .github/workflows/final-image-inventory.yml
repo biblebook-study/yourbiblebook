@@ -1,0 +1,80 @@
+name: Complete image inventory
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/final-image-inventory.yml'
+      - '_s/**'
+      - '**.html'
+      - '**.css'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          mkdir -p /tmp/image-inventory
+          python3 - <<'PY'
+          from pathlib import Path
+          from html.parser import HTMLParser
+          from urllib.parse import urlsplit,unquote
+          from collections import defaultdict
+          import re,json,subprocess,posixpath
+          missing=defaultdict(set); existing=set(); external=defaultdict(set)
+          extensions=re.compile(r'\.(jpg|jpeg|png|gif|webp|svg|ico|bmp|avif)$',re.I)
+          def inspect(url,page,kind):
+              url=url.strip()
+              if not url or url.startswith(('data:','#')): return
+              try: u=urlsplit(url)
+              except ValueError: return
+              if u.scheme or u.netloc:
+                  external[url].add(page); return
+              path=unquote(u.path)
+              if not path: return
+              if path.startswith('/yourbiblebook/'): path=path[len('/yourbiblebook/'):]
+              elif path.startswith('/'): path=path.lstrip('/')
+              else: path=posixpath.join(posixpath.dirname(page),path)
+              path=posixpath.normpath(path)
+              if Path(path).is_file() and not path.startswith('../'): existing.add(path)
+              else: missing[path].add((page,kind))
+          def css(raw,page):
+              for m in re.finditer(r"""url\(\s*['"]?([^)'"]+)['"]?\s*\)""",raw,re.I):
+                  u=m[1].strip()
+                  if extensions.search(urlsplit(u).path): inspect(u,page,'css')
+          class Inspector(HTMLParser):
+              def __init__(self,page):
+                  super().__init__(); self.page=page
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if tag=='img':
+                      for key in ('src','data-src'):
+                          inspect(a.get(key) or '',self.page,key)
+          base='517c12ed0ba0c2b5f6a1922b3d91b0de01e9d5a2'
+          paths=subprocess.check_output(['git','ls-tree','-r','--name-only','-z',base]).decode().split('\0')
+          pages=0; binary=0
+          for name in paths:
+              if not name.endswith('.html'): continue
+              p=Path(name)
+              try: raw=p.read_text(encoding='utf-8-sig')
+              except UnicodeDecodeError:
+                  binary+=1; continue
+              pages+=1
+              Inspector(name).feed(raw); css(raw,name)
+          assert pages==307 and binary==2,(pages,binary)
+          for p in Path('.').rglob('*.css'):
+              if '.git' not in p.parts: css(p.read_text(encoding='utf-8',errors='replace'),str(p))
+          author={p:sorted(v) for p,v in missing.items() if p.startswith('_s/i/u/')}
+          report=dict(pages=pages,binary=binary,existing=sorted(existing),missing={p:sorted(v) for p,v in sorted(missing.items())},author_missing=author,external={u:sorted(v) for u,v in sorted(external.items())})
+          Path('/tmp/image-inventory/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('Pages:',pages,'Binary:',binary,'Existing:',len(existing),'Missing:',len(missing),'Author missing:',len(author),'External:',len(external))
+          for p,v in sorted(missing.items()): print('MISSING',p,'pages:',len({x[0] for x in v}),'example:',sorted(v)[0])
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: complete-image-inventory
+          path: /tmp/image-inventory/
