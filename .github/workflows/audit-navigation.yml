@@ -1,6 +1,10 @@
 name: Audit internal navigation
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ['Repair reciprocal footnote anchors']
+    types: [completed]
+    branches: [study]
   push:
     branches: [study]
     paths:
@@ -13,6 +17,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: study
       - run: |
           mkdir -p /tmp/navigation
           python3 - <<'PY'
@@ -50,7 +56,7 @@ jobs:
               elif u.fragment and dest in pages and unquote(u.fragment) not in pages[dest]: issues['missing_anchor'].append([page,href,dest])
           for k,v in issues.items():
               print(k,len(v),'unique hrefs',len({x[1] for x in v}))
-              for x in v[:20]: print(x)
+              for x in v[:200]: print(x)
           Path('/tmp/navigation/report.json').write_text(json.dumps(dict(pages=len(pages),links=len(links),issues=issues),ensure_ascii=False,indent=2))
           print('Pages:',len(pages),'Links:',len(links))
           PY
