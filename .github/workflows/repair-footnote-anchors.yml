@@ -1,0 +1,65 @@
+name: Repair reciprocal footnote anchors
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/repair-footnote-anchors.yml']
+permissions:
+  contents: write
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from html.parser import HTMLParser
+          from urllib.parse import urlsplit,unquote
+          import re,collections
+          total=0
+          for p in Path('.').glob('*.html'):
+              try: raw=p.read_bytes().decode('utf-8')
+              except UnicodeDecodeError: continue
+              offsets=[0]
+              for m in re.finditer('\n',raw): offsets.append(m.end())
+              ids=set(); refs=collections.defaultdict(list)
+              class P(HTMLParser):
+                  def handle_starttag(self,tag,attrs):
+                      a=dict(attrs)
+                      ids.update(x for x in (a.get('id'),a.get('name') if tag=='a' else None) if x)
+                      if tag!='a' or not a.get('href'): return
+                      u=urlsplit(a['href'])
+                      if u.scheme or u.netloc or unquote(u.path) not in ('',p.name): return
+                      if not re.fullmatch(r'_ftn(?:ref)?\d+',u.fragment): return
+                      line,col=self.getpos()
+                      refs[u.fragment].append((offsets[line-1]+col,a))
+              P().feed(raw)
+              edits=[]
+              for target,items in refs.items():
+                  if target in ids or len(items)!=1: continue
+                  opposite=target.replace('_ftnref','_ftn') if target.startswith('_ftnref') else target.replace('_ftn','_ftnref')
+                  candidates=refs.get(opposite,[])
+                  if len(candidates)!=1: continue
+                  pos,a=candidates[0]
+                  if a.get('id') or a.get('name'): continue
+                  if raw[pos:pos+2].lower()!='<a': continue
+                  edits.append((pos+2,' id="'+target+'"'))
+              for pos,addition in sorted(edits,reverse=True): raw=raw[:pos]+addition+raw[pos:]
+              if edits:
+                  p.write_bytes(raw.encode('utf-8')); total+=len(edits); print(p,len(edits))
+          print('Restored anchors:',total)
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git add -- '*.html'
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Restore reciprocal footnote anchors'
+            git pull --rebase origin study
+            git push origin HEAD:study
+          fi
