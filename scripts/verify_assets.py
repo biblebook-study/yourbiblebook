@@ -15,6 +15,10 @@ class References(Text):
         if any(s for _, s in self.stack):
             return
         a = dict(attrs)
+        if tag == "a" and not a.get("href") and a.get("data-original-href"):
+            u = a["data-original-href"]
+            if urlsplit(u).hostname in ("www.youtube.com", "youtu.be", "yehezkeel.narod.ru"):
+                a["href"] = u
         for key in (("src", "data-src") if tag == "img" else ("href",) if tag == "a" else ()):
             if a.get(key):
                 self.refs[(tag, a[key])] += 1
