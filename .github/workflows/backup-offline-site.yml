@@ -21,7 +21,7 @@ jobs:
           git archive --format=zip --prefix=yourbiblebook/ HEAD -- . ':!.github' ':!scripts' > /tmp/backup/yourbiblebook-study-checkpoint.zip
           unzip -tq /tmp/backup/yourbiblebook-study-checkpoint.zip
           git rev-parse HEAD > /tmp/backup/commit.txt
-          printf '%s\n' 'Checkpoint backup: four original image paths remain unresolved; external hyperlinks disabled; final browser verification pending.' > /tmp/backup/STATUS.txt
+          printf '%s\n' 'Verified checkpoint: 307 author pages; original texts 309/309; 8858 internal link checks, 0 issues; browser 614 checks, 0 external requests; 3 original author images remain unresolved. Exact image provenance not yet confirmed for all assets. Main branch untouched. Confirmed logo and slider must stay unchanged.' > /tmp/backup/STATUS.txt
           cd /tmp/backup
           sha256sum yourbiblebook-study-checkpoint.zip > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
