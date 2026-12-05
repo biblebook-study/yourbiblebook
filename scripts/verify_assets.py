@@ -5,6 +5,7 @@ from collections import Counter
 from urllib.parse import urlsplit, unquote
 import posixpath
 import sys
+import re
 
 class References(Text):
     def __init__(self):
@@ -77,6 +78,25 @@ def main():
                 errors.add("Non-UTF-8 file changed: " + p)
             continue
         checked += 1
+        # Accept only one-for-one Word footnote migrations to unique local anchors.
+        from html.parser import HTMLParser
+        class Anchors(HTMLParser):
+            def __init__(self):
+                super().__init__(); self.targets = Counter()
+            def handle_starttag(self, tag, attrs):
+                d = dict(attrs)
+                for v in {d.get('id'), d.get('name')} - {None}:
+                    self.targets[v] += 1
+        anchors = Anchors(); anchors.feed(after.decode('utf-8-sig'))
+        surplus = b-a
+        for (tag, url), count in list((a-b).items()):
+            u = urlsplit(url)
+            frag = unquote(u.fragment)
+            key = ('a', '#'+frag)
+            if tag == 'a' and u.scheme == 'file' and re.fullmatch(r'_?ftn(?:ref)?\d+', frag, re.I) and anchors.targets[frag] == 1 and surplus[key] >= count:
+                a[(tag,url)] -= count
+                a[key] += count
+                surplus[key] -= count
         for (tag, url), count in (a-b).items():
             errors.add(f"Removed {tag}: {p} -> {url} ({count})")
         for tag, url in b:
