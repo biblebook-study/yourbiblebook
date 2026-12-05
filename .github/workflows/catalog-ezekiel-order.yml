@@ -1,0 +1,55 @@
+name: Catalog Ezekiel illustration order
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/catalog-ezekiel-order.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: full-jimdo-catalog
+          run-id: 47518002739
+          github-token: ${{ github.token }}
+          path: /tmp/catalog
+      - run: |
+          pip install beautifulsoup4
+          mkdir -p /tmp/ordered
+          python3 - <<'PY'
+          from pathlib import Path
+          from bs4 import BeautifulSoup
+          from urllib.parse import unquote
+          import json,re
+          records=[]
+          for f in Path('/tmp/catalog').rglob('*.html'):
+              soup=BeautifulSoup(f.read_text(encoding='utf-8',errors='replace'),'html.parser')
+              canonical=soup.find('link',rel='canonical')
+              url=canonical.get('href','') if canonical else ''
+              path=unquote(url)
+              if '/книга-иезекииля/' not in path: continue
+              if not (re.search(r'глава[- ]4[0-8](?:/|$)',path) or 'приложен' in path or path.rstrip('/').endswith('/книга-иезекииля')): continue
+              images=[]
+              for img in soup.find_all('img'):
+                  src=img.get('src','')
+                  if 'i0963b7736798bdd4' in src: continue
+                  figure=img.find_parent('figure')
+                  caption=figure.find('figcaption') if figure else None
+                  prev=img.find_previous(['p','h1','h2','h3','h4'])
+                  nxt=img.find_next(['p','h1','h2','h3','h4'])
+                  images.append(dict(order=len(images)+1,src=src,attributes=dict(img.attrs),caption=caption.get_text(' ',strip=True) if caption else '',preceding=prev.get_text(' ',strip=True) if prev else '',following=nxt.get_text(' ',strip=True) if nxt else ''))
+              records.append(dict(url=url,title=soup.title.get_text(strip=True) if soup.title else '',images=images))
+              print(url,len(images))
+          records.sort(key=lambda r:unquote(r['url']))
+          Path('/tmp/ordered/catalog.json').write_text(json.dumps(records,ensure_ascii=False,indent=2))
+          print('Sections:',len(records),'Images:',sum(len(r['images']) for r in records))
+          if len(records)!=11: print('WARNING: expected 11 sections; inspect catalog coverage')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ezekiel-ordered-catalog
+          path: /tmp/ordered/
