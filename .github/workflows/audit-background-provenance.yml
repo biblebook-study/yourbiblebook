@@ -1,0 +1,58 @@
+name: Audit background provenance
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-background-provenance.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          pip install beautifulsoup4 requests pillow
+          mkdir -p /tmp/background-provenance
+          python3 - <<'PY'
+          import re,json,hashlib,subprocess,requests,io
+          from pathlib import Path
+          from collections import defaultdict
+          from urllib.parse import unquote,quote
+          from concurrent.futures import ThreadPoolExecutor
+          from bs4 import BeautifulSoup
+          from PIL import Image
+          original='517c12ed0ba0c2b5f6a1922b3d91b0de01e9d5a2'
+          groups=defaultdict(list)
+          for p in sorted(Path('.').glob('*.html')):
+              s=BeautifulSoup(p.read_text(),'html.parser')
+              for e in s.select('.block-type-mainimg'):
+                  for u in re.findall(r'url[(]([^)]*)[)]',e.get('style','')):
+                      groups[unquote(u.strip('"'+chr(39)))].append(p.name)
+          def check(item):
+              path,pages=item
+              p=Path(path)
+              row={'path':path,'pages':pages,'count':len(pages),'present':p.is_file()}
+              if p.is_file():
+                  data=p.read_bytes()
+                  row['sha256']=hashlib.sha256(data).hexdigest()
+                  row['original_present']=subprocess.run(['git','cat-file','-e',original+':'+path],capture_output=True).returncode==0
+                  row['history']=subprocess.check_output(['git','log','--format=%h %s','--',path],text=True).splitlines()
+              url='http://i.yourbiblebook.ru/'+quote(path.removeprefix('_s/i/'),safe='/')
+              try:
+                  r=requests.get('https://web.archive.org/cdx/search/cdx',params={'url':url,'output':'json','filter':'statuscode:200','fl':'timestamp,original,digest,mimetype','collapse':'digest'},timeout=20)
+                  row['cdx']=r.json()
+              except Exception as e: row['cdx_error']=str(e)
+              return row
+          with ThreadPoolExecutor(max_workers=8) as pool: rows=list(pool.map(check,groups.items()))
+          Path('/tmp/background-provenance/report.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          print('BACKGROUND GROUPS',len(rows),'PAGE ASSIGNMENTS',sum(r['count'] for r in rows))
+          for r in rows: print('GROUP',json.dumps({k:v for k,v in r.items() if k!='pages'},ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: background-provenance
+          path: /tmp/background-provenance/
