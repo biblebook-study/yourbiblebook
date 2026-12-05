@@ -1,0 +1,37 @@
+name: Audit image Git history
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-image-git-history.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          git fetch origin '+refs/heads/*:refs/remotes/origin/*' --tags
+          python3 - <<'PY'
+          import subprocess,json,unicodedata
+          from pathlib import Path
+          def git(*args):return subprocess.check_output(['git',*args]).decode('utf-8','replace')
+          names=['40,6.jpg','47,8-10.jpg','Волшебство.jpg']
+          objects=git('-c','core.quotePath=false','rev-list','--objects','--all').splitlines()
+          rows=[]
+          for line in objects:
+              oid,_,path=line.partition(' ')
+              if any(unicodedata.normalize('NFC',path).casefold().endswith('/'+n.casefold()) for n in names):
+                  rows.append(dict(object=oid,path=path,size=git('cat-file','-s',oid).strip(),type=git('cat-file','-t',oid).strip()))
+          print('COMMITS',git('rev-list','--count','--all').strip(),'OBJECTS',len(objects),'MATCHES',len(rows))
+          for row in rows:print(json.dumps(row,ensure_ascii=False))
+          print('MAIN',git('rev-parse','origin/main').strip())
+          Path('/tmp/image-history.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-git-history
+          path: /tmp/image-history.json
