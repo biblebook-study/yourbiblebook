@@ -1,0 +1,33 @@
+name: Repair final footnote
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/repair-final-footnote.yml']
+permissions:
+  contents: write
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('den-gospoden-glava-04.html')
+          s=p.read_bytes()
+          a='<p><span style="color: #3366ff;">[1] эта долина простирается между горой Елеонской, на которой встанет Господь, и Иерусалимом.</span></p>'.encode()
+          assert s.count(a)==1 and b'id="_ftn1"' not in s
+          p.write_bytes(s.replace(a,a.replace(b'<p>',b'<p id="_ftn1">',1)))
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git add den-gospoden-glava-04.html
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Restore existing final footnote target'
+          git pull --rebase origin study
+          git push origin HEAD:study
