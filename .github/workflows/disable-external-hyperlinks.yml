@@ -1,0 +1,56 @@
+name: Disable external hyperlinks
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/disable-external-hyperlinks.yml']
+permissions:
+  contents: write
+jobs:
+  disable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          count=0
+          for p in Path('.').glob('*.html'):
+              s=p.read_bytes()
+              def change(m):
+                  global count
+                  tag=m.group()
+                  t,n=re.subn(rb'\bhref=(["\x27])(https?://(?:www\.youtube\.com|youtu\.be|yehezkeel\.narod\.ru)/[^"\x27]*)\1',rb'data-original-href=\1\2\1',tag)
+                  count+=n
+                  return t
+              t=re.sub(rb'<a\b[^>]*>',change,s,flags=re.I)
+              if t!=s: p.write_bytes(t)
+          assert count==19,count
+          print('DISABLED',count)
+          PY
+          python3 scripts/verify_texts.py
+          # Original href inventory must remain intact when inactive source attributes are restored in a temporary verification tree.
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          changed=[]
+          try:
+              for p in Path('.').glob('*.html'):
+                  b=p.read_bytes()
+                  if b'data-original-href=' in b:
+                      changed.append((p,b))
+                      p.write_bytes(b.replace(b'data-original-href=',b'href='))
+              subprocess.run(['python3','scripts/verify_assets.py'],check=True)
+          finally:
+              for p,b in changed: p.write_bytes(b)
+          PY
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add -- '*.html'
+          git commit -m "Disable external author hyperlinks while retaining original addresses"
+          git pull --rebase --autostash origin study
+          git push origin HEAD:study
