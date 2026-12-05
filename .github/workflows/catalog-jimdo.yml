@@ -1,0 +1,65 @@
+name: Full author source catalog
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/catalog-jimdo.yml'
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p /tmp/catalog
+          python3 - <<'PY'
+          from pathlib import Path
+          from urllib.request import urlopen,Request
+          from urllib.parse import urlsplit,urljoin,unquote
+          from html.parser import HTMLParser
+          import xml.etree.ElementTree as ET
+          import json,re,time
+          root=Path('/tmp/catalog')
+          host='yourbiblebook.jimdofree.com'
+          def fetch(url):
+              with urlopen(Request(url,headers={'User-Agent':'Mozilla/5.0'}),timeout=25) as r: return r.read()
+          seen=set()
+          pages=set()
+          def sitemap(url):
+              if url in seen or urlsplit(url).hostname!=host: return
+              seen.add(url)
+              tree=ET.fromstring(fetch(url))
+              for node in tree:
+                  loc=next((x.text for x in node if x.tag.split('}')[-1]=='loc'),None)
+                  if not loc or urlsplit(loc).hostname!=host: continue
+                  if node.tag.split('}')[-1]=='sitemap': sitemap(loc)
+                  elif node.tag.split('}')[-1]=='url': pages.add(loc)
+          sitemap('https://'+host+'/sitemap.xml')
+          print('Sitemap pages:',len(pages),flush=True)
+          (root/'pages.json').write_text(json.dumps(sorted(pages),ensure_ascii=False,indent=2))
+          class Catalog(HTMLParser):
+              def __init__(self):
+                  super().__init__(); self.text=[]; self.images=[]
+              def handle_data(self,d): self.text.append(d)
+              def handle_starttag(self,tag,attrs):
+                  if tag=='img': self.images.append(dict(attributes=dict(attrs),preceding=' '.join(self.text)[-1200:]))
+          records=[]
+          for i,url in enumerate(sorted(pages)):
+              try:
+                  raw=fetch(url); p=Catalog(); p.feed(raw.decode('utf-8','replace'))
+                  (root/f'page-{i}.html').write_bytes(raw)
+                  records.append(dict(url=url,file=f'page-{i}.html',images=p.images))
+                  print('PAGE',i,len(p.images),url,flush=True)
+              except Exception as e: records.append(dict(url=url,error=str(e))); print('ERROR',url,e,flush=True)
+              (root/'inventory.json').write_text(json.dumps(records,ensure_ascii=False))
+              time.sleep(.5)
+          print('Successful pages:',sum('images' in r for r in records))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-jimdo-catalog
+          path: /tmp/catalog/
