@@ -1,0 +1,55 @@
+name: Recover staged Ezekiel illustrations
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/recover-ezekiel-staged.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: staged-jimdo-candidates
+          run-id: 47517565072
+          github-token: ${{ github.token }}
+          path: /tmp/staged
+      - run: |
+          python3 - <<'PY'
+          import json,re,hashlib
+          from pathlib import Path
+          from collections import Counter
+          records=json.loads(Path('/tmp/staged/report.json').read_text())
+          hashes=Counter(hashlib.sha256((Path('/tmp/staged/files')/r['destination']).read_bytes()).hexdigest() for r in records)
+          for r in records:
+              p=Path(r['destination'])
+              if p.exists() or not str(p).startswith('_s/i/u/') or '..' in p.parts: continue
+              if 'iezek' not in r['page'].lower() and 'ezek' not in r['page'].lower(): continue
+              chapter=re.search(r'(?:^|[^0-9])(4[0-8])(?:[^0-9]|$)',p.name)
+              if not chapter or not re.search(r'(?:^|[^0-9])'+chapter[1]+r'(?:[^0-9]|$)',r['page']): continue
+              if r['score']<.97: continue
+              data=(Path('/tmp/staged/files')/p).read_bytes()
+              if hashes[hashlib.sha256(data).hexdigest()]!=1: continue
+              if p.suffix.lower()=='.png' and not data.startswith(b'\x89PNG\r\n\x1a\n'): continue
+              if p.suffix.lower() in ('.jpg','.jpeg') and not data.startswith(b'\xff\xd8\xff'): continue
+              if p.suffix.lower() not in ('.png','.jpg','.jpeg'): continue
+              p.parent.mkdir(parents=True,exist_ok=True); p.write_bytes(data)
+              print('RESTORED',p,r['source'],r['score'])
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git add -- _s/i/u/
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Restore uniquely matched staged Ezekiel illustrations'
+            git pull --rebase origin study
+            git push origin HEAD:study
+          fi
