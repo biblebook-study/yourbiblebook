@@ -1,0 +1,35 @@
+name: Repair split footnote
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/repair-split-footnote.yml']
+permissions:
+  contents: write
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('kniga-zakharii-glava-1.html')
+          s=p.read_bytes()
+          a=b'<a title="" href="kniga-zakharii-glava-1.html#_ftn4" rel="nofollow">[</a>'
+          b=b'<a title="" href="kniga-zakharii-glava-1.html#_ftnref4" rel="nofollow">'
+          assert s.count(a)==s.count(b)==1
+          assert b'id="_ftn4"' not in s and b'id="_ftnref4"' not in s
+          p.write_bytes(s.replace(a,a.replace(b'<a ',b'<a id="_ftnref4" ',1)).replace(b,b.replace(b'<a ',b'<a id="_ftn4" ',1)))
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git add kniga-zakharii-glava-1.html
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Restore split footnote anchors'
+          git pull --rebase origin study
+          git push origin HEAD:study
