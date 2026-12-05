@@ -1,0 +1,65 @@
+name: Compare Ezekiel illustration order
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/compare-ezekiel-order.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: ezekiel-ordered-catalog
+          run-id: 47523698003
+          github-token: ${{ github.token }}
+          path: /tmp/catalog
+      - run: |
+          pip install beautifulsoup4
+          mkdir -p /tmp/comparison
+          python3 - <<'PY'
+          from bs4 import BeautifulSoup
+          from pathlib import Path
+          from urllib.parse import unquote
+          import subprocess,json,re,difflib
+          base='517c12ed0ba0c2b5f6a1922b3d91b0de01e9d5a2'
+          catalog=json.loads(Path('/tmp/catalog/catalog.json').read_text())
+          pages=subprocess.check_output(['git','ls-tree','-r','--name-only',base]).decode().splitlines()
+          report=[]
+          for section in catalog:
+              chapter=re.search(r'глава-(4[0-8])/',unquote(section['url']))
+              if not chapter: continue
+              n=chapter[1]
+              candidates=[p for p in pages if p.endswith('.html') and 'iezek' in p.lower() and re.search(r'(?:^|-)'+n+r'\.html$',p)]
+              for p in candidates:
+                  soup=BeautifulSoup(subprocess.check_output(['git','show',base+':'+p]),'html.parser')
+                  old=[]
+                  for img in soup.find_all('img'):
+                      src=unquote(img.get('src','')).removeprefix('./')
+                      if not src.startswith('_s/i/u/') or src.endswith('/5_.jpg') or img.find_parent(id='ads'): continue
+                      prev=img.find_previous(['p','h1','h2','h3','h4'])
+                      nxt=img.find_next(['p','h1','h2','h3','h4'])
+                      old.append(dict(path=src,missing=not Path(src).is_file(),before=prev.get_text(' ',strip=True) if prev else '',after=nxt.get_text(' ',strip=True) if nxt else ''))
+                  for i,o in enumerate(old):
+                      scores=[]
+                      for j,x in enumerate(section['images']):
+                          a=o['before']+' '+o['after']; b=x['preceding']+' '+x['following']
+                          score=difflib.SequenceMatcher(None,a,b,autojunk=False).ratio() if a.strip() and b.strip() else 0
+                          scores.append(dict(order=j+1,source=x['src'],score=round(score,4),caption=x['caption']))
+                      scores.sort(key=lambda x:x['score'],reverse=True)
+                      report.append(dict(page=p,chapter=n,order=i+1,original=o,candidates=scores[:3],equal_counts=len(old)==len(section['images'])))
+                  print('Chapter',n,'original',len(old),'Jimdo',len(section['images']),'missing',sum(x['missing'] for x in old))
+          Path('/tmp/comparison/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('Compared',len(report),'Missing',sum(r['original']['missing'] for r in report))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ezekiel-order-comparison
+          path: /tmp/comparison/
