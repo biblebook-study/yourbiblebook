@@ -1,0 +1,44 @@
+name: Audit archive chapter 48
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-archive-chapter48.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip install requests beautifulsoup4
+          python3 - <<'PY'
+          import requests,json
+          from bs4 import BeautifulSoup
+          from pathlib import Path
+          from urllib.parse import unquote
+          out=Path('/tmp/chapter48');out.mkdir()
+          rows=[]
+          for chapter in [48,47,40]:
+              original='http://yourbiblebook.ru/khram-iezekiilya-glava-'+str(chapter)
+              for mode in ['id_','']:
+                  u='https://web.archive.org/web/20190202055256'+mode+'/'+original
+                  try:
+                      r=requests.get(u,timeout=45);r.raise_for_status()
+                      s=BeautifulSoup(r.content,'html.parser')
+                      imgs=[dict(i.attrs) for i in s.find_all('img')]
+                      links=[dict(text=a.get_text(' ',strip=True),href=a['href']) for a in s.find_all('a',href=True) if 'iezekiilya' in a['href']]
+                      row=dict(chapter=chapter,url=r.url,title=s.title.get_text() if s.title else '',images=imgs,links=links)
+                      (out/(str(chapter)+mode+'.html')).write_bytes(r.content)
+                      print('CAPTURE',chapter,r.url,'IMAGES',len(imgs),'TITLE',row['title'])
+                      for i in imgs:print('IMAGE',i.get('src',''))
+                      rows.append(row)
+                  except Exception as e:print('ERROR',chapter,mode,str(e));rows.append(dict(chapter=chapter,url=u,error=str(e)))
+          (out/'report.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: archive-chapter48-evidence
+          path: /tmp/chapter48/
