@@ -1,0 +1,83 @@
+name: Match complete Jimdo catalog
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/match-full-catalog.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  match:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: full-jimdo-catalog
+          run-id: 47518002739
+          github-token: ${{ github.token }}
+          path: /tmp/catalog
+      - uses: actions/download-artifact@v4
+        with:
+          name: classified-resource-paths
+          run-id: 47518417001
+          github-token: ${{ github.token }}
+          path: /tmp/classified
+      - run: |
+          mkdir -p /tmp/full-match
+          python3 - <<'PY'
+          import json,re,collections,math
+          from pathlib import Path
+          from html.parser import HTMLParser
+          from urllib.parse import unquote,urlsplit
+          from difflib import SequenceMatcher
+          missing={r['path'] for r in json.loads(Path('/tmp/classified/report.json').read_text())['author_image_path']}
+          def norm(s): return ' '.join(re.findall(r'[\w]+',s.lower()))
+          class Parser(HTMLParser):
+              def __init__(self): super().__init__(); self.parts=[]; self.images=[]
+              def handle_data(self,d): self.parts.append(d)
+              def handle_starttag(self,t,attrs):
+                  if t=='img': self.images.append((dict(attrs),len(self.parts)))
+              def contexts(self):
+                  for a,i in self.images:
+                      yield a,norm(' '.join(self.parts[:i])[-1000:]),norm(' '.join(self.parts[i:])[:1000])
+          originals=collections.defaultdict(list)
+          for p in Path('.').rglob('*.html'):
+              try: raw=p.read_text(encoding='utf-8')
+              except UnicodeDecodeError: continue
+              parser=Parser(); parser.feed(raw)
+              for a,b,c in parser.contexts():
+                  d=unquote(urlsplit(a.get('src','')).path).lstrip('/')
+                  if d in missing and not Path(d).exists(): originals[d].append((str(p),b,c))
+          candidates=[]
+          for r in json.loads(Path('/tmp/catalog/inventory.json').read_text()):
+              if 'file' not in r: continue
+              p=Parser(); p.feed((Path('/tmp/catalog')/r['file']).read_text(errors='replace'))
+              for a,b,c in p.contexts():
+                  url=a.get('data-src') or a.get('src','')
+                  if urlsplit(url).hostname!='image.jimcdn.com': continue
+                  candidates.append((r['url'],url,b,c,a))
+          def tokens(s): return set(s.split())
+          indexed=[(r,tokens(r[2]+' '+r[3])) for r in candidates]
+          report=[]
+          for d,contexts in sorted(originals.items()):
+              scores={}
+              for page,b,c in contexts[:5]:
+                  t=tokens(b+' '+c)
+                  if not t: continue
+                  shortlist=sorted(indexed,key=lambda x:len(t&x[1])/max(1,len(t|x[1])),reverse=True)[:20]
+                  for (site,url,bb,cc,a),_ in shortlist:
+                      score=(SequenceMatcher(None,b,bb).ratio()+SequenceMatcher(None,c,cc).ratio())/2
+                      if score>scores.get(url,{}).get('score',-1): scores[url]=dict(url=url,source_page=site,original_page=page,score=round(score,4),attributes=a)
+              top=sorted(scores.values(),key=lambda x:x['score'],reverse=True)[:5]
+              report.append(dict(path=d,candidates=top))
+              print('MATCH',d,[(x['score'],x['url']) for x in top[:2]],flush=True)
+          Path('/tmp/full-match/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('Missing paths:',len(missing),'HTML image paths matched:',len(report),'Jimdo image occurrences:',len(candidates))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: full-catalog-image-matches
+          path: /tmp/full-match/
