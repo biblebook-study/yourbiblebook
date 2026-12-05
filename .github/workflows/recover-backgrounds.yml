@@ -1,0 +1,54 @@
+name: Recover background image candidates
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/recover-backgrounds.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: classified-resource-paths
+          run-id: 47518417001
+          github-token: ${{ github.token }}
+          path: /tmp/paths
+      - run: |
+          mkdir -p /tmp/backgrounds
+          python3 - <<'PY'
+          import json,collections
+          from pathlib import Path
+          from urllib.parse import quote
+          from urllib.request import urlopen,Request
+          groups=json.loads(Path('/tmp/paths/report.json').read_text())
+          records=[r for r in groups['author_image_path'] if all(x['kind']=='css:url' for x in r['references'])]+groups['layout_image']
+          files=collections.defaultdict(list)
+          for p in Path('_s').rglob('*'):
+              if p.is_file(): files[p.name.casefold()].append(str(p))
+          report=[]
+          for r in records:
+              d=r['path']; p=Path(d)
+              if p.exists(): continue
+              matches=files[p.name.casefold()]
+              print('BACKGROUND',d,'same-name candidates:',matches,'pages:',sorted({x['page'] for x in r['references']})[:8],flush=True)
+              r['local_candidates']=matches
+              url='https://web.archive.org/web/20221007050213id_/http://i.yourbiblebook.ru/'+quote(d.removeprefix('_s/i/'),safe='/')
+              try:
+                  with urlopen(Request(url,headers={'User-Agent':'Mozilla/5.0'}),timeout=15) as resp: data=resp.read(10000000)
+                  if data.startswith((b'\xff\xd8\xff',b'\x89PNG\r\n\x1a\n')):
+                      out=Path('/tmp/backgrounds/files')/d; out.parent.mkdir(parents=True,exist_ok=True); out.write_bytes(data)
+                      r['archive_candidate']=url; print('ARCHIVE IMAGE',d,len(data),flush=True)
+              except Exception as e: r['error']=str(e)
+              report.append(r)
+          Path('/tmp/backgrounds/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: background-image-candidates
+          path: /tmp/backgrounds/
