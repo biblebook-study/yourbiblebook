@@ -21,13 +21,25 @@ jobs:
           run-id: 47518002739
           github-token: ${{ github.token }}
           path: /tmp/jimdo-catalog
+      - uses: actions/download-artifact@v4
+        with:
+          name: staged-jimdo-candidates
+          run-id: 47517565072
+          github-token: ${{ github.token }}
+          path: /tmp/staged
       - run: |
           python3 - <<'PY'
           from pathlib import Path
           from urllib.request import urlopen,Request
           from urllib.parse import unquote
           from html.parser import HTMLParser
-          p=Path('_s/i/u/fc/40c2dc6f2011e29012afab74fe0148/-/Зах.14_10.png')
+          from urllib.parse import urlsplit
+          import re,json
+          original=Path('kniga-zakharii-glava-14.html').read_text(encoding='utf-8-sig')
+          matches={unquote(x) for x in re.findall(r'(?:src|data-src)=[\"\x27]([^\"\x27]+)[\"\x27]',original) if '14_10.png' in unquote(x)}
+          assert len(matches)==1,matches
+          p=Path(next(iter(matches)).lstrip('./'))
+          assert str(p).startswith('_s/i/u/')
           if p.exists(): raise SystemExit(0)
           class P(HTMLParser):
               def __init__(self): super().__init__(); self.images=[]
@@ -41,7 +53,12 @@ jobs:
                   parser.feed(raw); break
           ids={x for a in parser.images for x in __import__('re').findall(r'/image/(i[0-9a-f]+)/',a.get('src','')) if x!='i0963b7736798bdd4'}
           assert ids=={'i87f5c6d195bf8753'},ids
-          data=urlopen('https://image.jimcdn.com/app/cms/image/transf/none/path/s5aa4e6b1462f0579/image/i87f5c6d195bf8753/version/1514459664/image.png',timeout=30).read()
+          records=json.loads(Path('/tmp/staged/report.json').read_text())
+          candidates=[x for x in records if 'i87f5c6d195bf8753' in x['source']]
+          if candidates:
+              data=(Path('/tmp/staged/files')/candidates[0]['destination']).read_bytes()
+          else:
+              data=urlopen(Request('https://image.jimcdn.com/app/cms/image/transf/none/path/s5aa4e6b1462f0579/image/i87f5c6d195bf8753/version/1514459664/image.png',headers={'User-Agent':'Mozilla/5.0','Referer':url}),timeout=30).read()
           assert data.startswith(b'\x89PNG\r\n\x1a\n')
           p.parent.mkdir(parents=True,exist_ok=True); p.write_bytes(data)
           print('Restored unique chapter illustration',p,len(data))
