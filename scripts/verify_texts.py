@@ -57,8 +57,16 @@ def main():
         if not target.is_file():
             failures.append(name + ": missing")
             continue
-        a, b = normalized(original), normalized(target.read_bytes())
+        current = target.read_bytes()
         checked += 1
+        try:
+            a, b = normalized(original), normalized(current)
+        except UnicodeDecodeError:
+            if original == current:
+                print(name + ": non-UTF-8 file unchanged (byte comparison)")
+            else:
+                failures.append(name + ": non-UTF-8 file differs; manual review required")
+            continue
         if digest(a) != digest(b):
             failures.append(name + ": text differs " + digest(a) + " != " + digest(b))
     print(f"Compared {checked}/{len(paths)} original HTML files")
