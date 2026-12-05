@@ -1,0 +1,55 @@
+name: Audit 2022 background provenance
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-2022-backgrounds.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - run: |
+          pip install requests beautifulsoup4
+          python3 - <<'PY'
+          import requests,re,json,hashlib,base64,concurrent.futures
+          from pathlib import Path
+          from bs4 import BeautifulSoup
+          from urllib.parse import unquote,quote
+          groups={}
+          for p in Path('.').glob('*.html'):
+              if p.name=='index.html':continue
+              try:s=BeautifulSoup(p.read_text(),'html.parser')
+              except UnicodeError:continue
+              for e in s.select('.block-type-mainimg'):
+                  m=re.search(r'url\(([^)]+)\)',e.get('style',''))
+                  if m:groups.setdefault(unquote(m[1].strip("'"+chr(34))),[]).append(p.name)
+          def check(item):
+              path,pages=item
+              url='http://i.yourbiblebook.ru/'+quote(path.removeprefix('_s/i/'),safe='/')
+              row=dict(path=path,pages=pages,source=url)
+              f=Path(path)
+              if f.is_file():row['local_digest']=base64.b32encode(hashlib.sha1(f.read_bytes()).digest()).decode()
+              try:
+                  r=requests.get('https://web.archive.org/cdx/search/cdx',params={'url':url,'from':'2022','to':'2022','output':'json','fl':'timestamp,original,statuscode,mimetype,digest','filter':'statuscode:200'},timeout=35)
+                  r.raise_for_status()
+                  data=r.json()
+                  row['captures']=data[1:] if data else []
+                  row['matching_2022']=[c for c in row['captures'] if c[-1]==row.get('local_digest')]
+              except Exception as e:row['error']=str(e)
+              return row
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:rows=list(pool.map(check,groups.items()))
+          for row in rows:print(json.dumps({k:v for k,v in row.items() if k!='pages'},ensure_ascii=False))
+          print('GROUPS',len(rows),'PAGES',sum(len(r['pages']) for r in rows),'MATCHING_2022',sum(bool(r.get('matching_2022')) for r in rows),'REQUEST_ERRORS',sum('error' in r for r in rows))
+          Path('/tmp/backgrounds-2022.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backgrounds-2022-evidence
+          path: /tmp/backgrounds-2022.json
