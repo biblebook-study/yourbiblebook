@@ -1,0 +1,64 @@
+name: Recover original chapter 40 verse 6
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/recover-chapter40-original.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: original-image-cdx-report
+          run-id: 47516919104
+          github-token: ${{ github.token }}
+          path: /tmp/cdx
+      - run: |
+          python3 - <<'PY'
+          import json,urllib.request,urllib.parse,hashlib,base64,time
+          from pathlib import Path
+          p=Path('_s/i/u/e2/5db416bcda11e38efd91e7c45aa83f/-/40,6.jpg')
+          original='http://i.yourbiblebook.ru/'+urllib.parse.quote(str(p)[5:],safe='/')
+          def get(u):
+              with urllib.request.urlopen(urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0'}),timeout=25) as f: return f.read()
+          captures=[]
+          for r in json.loads(Path('/tmp/cdx/wayback-images-search.json').read_text()):
+              if r['path']==str(p): captures.extend(r.get('captures',[]))
+          for host in [original,original.replace('http:','https:',1)]:
+              try:
+                  q=urllib.parse.urlencode(dict(url=host,output='json',filter='statuscode:200',fl='timestamp,original,digest',collapse='digest'))
+                  rows=json.loads(get('https://web.archive.org/cdx/search/cdx?'+q))
+                  captures.extend(dict(zip(rows[0],x)) for x in rows[1:])
+              except Exception as e: print('CDX',e)
+          print('Captures',len(captures))
+          for c in sorted(captures,key=lambda c:abs(int(c['timestamp'][:8])-20221007)):
+              try:
+                  data=get('https://web.archive.org/web/'+c['timestamp']+'id_/'+c['original'])
+                  digest=base64.b32encode(hashlib.sha1(data).digest()).decode()
+                  if digest!=c['digest'] or not data.startswith(b'\xff\xd8\xff'): continue
+                  if not p.exists():
+                      p.parent.mkdir(parents=True,exist_ok=True)
+                      p.write_bytes(data)
+                  print('VERIFIED',p,c['timestamp'],digest)
+                  break
+              except Exception as e: print('Capture failed',e)
+              time.sleep(3)
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add _s/i/u/
+          if ! git diff --cached --quiet; then
+            git commit -m "Restore digest verified original Ezekiel 40 verse 6 image"
+            git pull --rebase origin study
+            git push origin HEAD:study
+          fi
