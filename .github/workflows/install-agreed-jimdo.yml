@@ -1,0 +1,71 @@
+name: Restore corroborated Jimdo images
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/install-agreed-jimdo.yml'
+permissions:
+  contents: write
+  actions: read
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: staged-jimdo-candidates
+          run-id: 47517565072
+          github-token: ${{ github.token }}
+          path: /tmp/staged
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-checked-image-evidence
+          run-id: 47518803696
+          github-token: ${{ github.token }}
+          path: /tmp/evidence
+      - run: |
+          python3 - <<'PY'
+          import json,re,hashlib,collections
+          from pathlib import Path
+          staged=Path('/tmp/staged')
+          records=json.loads((staged/'report.json').read_text())
+          evidence={r['path']:r for r in json.loads(Path('/tmp/evidence/report.json').read_text())['results']}
+          def ident(u):
+              m=re.search(r'/image/(i[0-9a-f]+)/',u)
+              return m[1] if m else None
+          hashes=collections.Counter(hashlib.sha256((staged/'files'/r['destination']).read_bytes()).hexdigest() for r in records)
+          restored=[]
+          for r in records:
+              d=r['destination']; p=Path(d); e=evidence.get(d,{})
+              top=e.get('full_top',{})
+              if not e.get('previous_candidate_agreement') or not ident(r['source']) or ident(r['source'])!=ident(top.get('url','')): continue
+              if r['score']<.97 or top.get('score',0)<.5: continue
+              if not d.startswith('_s/i/u/') or '..' in p.parts or p.exists(): continue
+              data=(staged/'files'/d).read_bytes()
+              if hashes[hashlib.sha256(data).hexdigest()]!=1 or len(data)!=r['size']: continue
+              if not ((p.suffix.lower()=='.png' and data.startswith(b'\x89PNG\r\n\x1a\n')) or (p.suffix.lower() in ('.jpg','.jpeg') and data.startswith(b'\xff\xd8\xff'))): continue
+              p.parent.mkdir(parents=True,exist_ok=True); p.write_bytes(data)
+              restored.append(dict(path=d,source=r['source'],context_score=r['score'],full_score=top['score'],sha256=hashlib.sha256(data).hexdigest()))
+              print('RESTORED',d,flush=True)
+          Path('/tmp/restored-jimdo.json').write_text(json.dumps(restored,ensure_ascii=False,indent=2))
+          print('Restored Jimdo images:',len(restored))
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git add -- _s/i/u/
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Restore corroborated author illustrations from Jimdo'
+            git push origin HEAD:study
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: restored-jimdo-provenance
+          path: /tmp/restored-jimdo.json
