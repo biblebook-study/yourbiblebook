@@ -1,0 +1,49 @@
+name: Compare mirror drawings
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/compare-mirror-drawings.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip install requests pillow beautifulsoup4 numpy
+          python3 - <<'PY'
+          import requests,io,json,hashlib
+          import numpy as np
+          from PIL import Image
+          from pathlib import Path
+          from bs4 import BeautifulSoup
+          from urllib.parse import unquote
+          out=Path('/tmp/drawings');out.mkdir()
+          local=[]
+          for i in BeautifulSoup(Path('khram-iezekiilya-40.html').read_text(),'html.parser').find_all('img'):
+              p=Path(unquote(i.get('src','')))
+              if p.is_file():
+                  try:
+                      im=Image.open(p).convert('RGB')
+                      local.append((str(p),np.asarray(im.resize((128,128)),dtype=float)))
+                  except Exception:pass
+          rows=[]
+          for n in [5,6,30,39,44,48,49]:
+              u=f'https://yehezkeel.narod.ru/1534/40-{n}.png'
+              try:
+                  r=requests.get(u,timeout=30);r.raise_for_status()
+                  im=Image.open(io.BytesIO(r.content));im.load()
+                  a=np.asarray(im.convert('RGB').resize((128,128)),dtype=float)
+                  matches=sorted((float(np.abs(a-b).mean()),p) for p,b in local)[:3]
+                  (out/f'40-{n}.png').write_bytes(r.content)
+                  row=dict(url=u,size=im.size,sha256=hashlib.sha256(r.content).hexdigest(),matches=matches)
+              except Exception as e:row=dict(url=u,error=str(e))
+              rows.append(row);print(json.dumps(row,ensure_ascii=False))
+          (out/'report.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mirror-drawing-comparison
+          path: /tmp/drawings/
