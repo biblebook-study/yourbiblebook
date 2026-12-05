@@ -1,0 +1,52 @@
+name: Search archived image host catalog
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/search-archive-catalog.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  search:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: complete-image-inventory
+          run-id: 47531491580
+          github-token: ${{ github.token }}
+          path: /tmp/inventory
+      - run: |
+          mkdir -p /tmp/catalog
+          python3 - <<'PY'
+          import json,urllib.request,urllib.parse,time
+          from pathlib import Path
+          inv=json.loads(Path('/tmp/inventory/report.json').read_text())
+          missing=[s for s in inv['missing'] if s.startswith('_s/i/u/')]
+          tokens={s.split('/')[-3]:s for s in missing}
+          report=[]
+          for prefix in ['i.yourbiblebook.ru/u/pic/','i.yourbiblebook.ru/u/']:
+              params=dict(url=prefix,matchType='prefix',output='json',filter='statuscode:200',fl='timestamp,original,mimetype,digest,length',collapse='urlkey',limit='50000')
+              url='https://web.archive.org/cdx/search/cdx?'+urllib.parse.urlencode(params)
+              try:
+                  req=urllib.request.Request(url,headers={'User-Agent':'Author website preservation audit'})
+                  with urllib.request.urlopen(req,timeout=90) as r: rows=json.load(r)
+                  print('CATALOG',prefix,len(rows)-1)
+                  for row in rows[1:]:
+                      for token,path in tokens.items():
+                          if token in row[1]:
+                              record=dict(path=path,capture=row)
+                              report.append(record)
+                              print('MATCH',json.dumps(record,ensure_ascii=False))
+              except Exception as e: print('CATALOG ERROR',prefix,str(e))
+              time.sleep(5)
+          Path('/tmp/catalog/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('MATCHES',len(report))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: archive-host-catalog-matches
+          path: /tmp/catalog/
