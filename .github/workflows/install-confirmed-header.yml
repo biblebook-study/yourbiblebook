@@ -1,0 +1,39 @@
+name: Install confirmed header
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/install-confirmed-header.yml']
+permissions:
+  contents: write
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          pip install pillow
+          python3 - <<'PY'
+          import base64,hashlib,io
+          from PIL import Image
+          from pathlib import Path
+          b=base64.b64decode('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')
+          assert hashlib.sha256(b).hexdigest()=='28204a0affbaa2bf55f7fedf9f6e68f60ed77ef6d9d30e33405f91e176406519'
+          im=Image.open(io.BytesIO(b))
+          assert im.size==(250,80)
+          p=Path('_s/i/u/pic/ef/0c2070590d11e39dcc5d46f3284aaa/-/5_.jpg')
+          im.convert('RGB').save(p,quality=100,subsampling=0)
+          print('HEADER',Image.open(p).size,hashlib.sha256(p.read_bytes()).hexdigest())
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- '_s/i/u/pic/ef/0c2070590d11e39dcc5d46f3284aaa/-/5_.jpg'
+          if ! git diff --cached --quiet; then
+            git commit -m 'Restore user confirmed 250x80 header image'
+            git pull --rebase origin study
+            git push origin HEAD:study
+          fi
