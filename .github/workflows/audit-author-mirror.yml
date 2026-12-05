@@ -1,0 +1,53 @@
+name: Audit author mirror
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-author-mirror.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip install requests beautifulsoup4
+          python3 - <<'PY'
+          import requests,json
+          from pathlib import Path
+          from bs4 import BeautifulSoup
+          from urllib.parse import urljoin,urlparse
+          seeds=set()
+          for p in Path('.').glob('*.html'):
+              s=BeautifulSoup(p.read_text(errors='replace'),'html.parser')
+              for a in s.find_all('a'):
+                  u=a.get('data-original-href',a.get('href',''))
+                  if 'yehezkeel.narod.ru' in u:seeds.add(u)
+          seeds.add('https://yehezkeel.narod.ru/')
+          out=Path('/tmp/author-mirror');out.mkdir()
+          rows=[];seen=set();queue=list(sorted(seeds))
+          while queue and len(seen)<60:
+              u=queue.pop(0)
+              if u in seen:continue
+              seen.add(u)
+              try:
+                  r=requests.get(u,timeout=12);r.raise_for_status()
+                  s=BeautifulSoup(r.content,'html.parser')
+                  images=[urljoin(r.url,i.get('src','')) for i in s.find_all('img')]
+                  links=[urljoin(r.url,a.get('href','')) for a in s.find_all('a',href=True)]
+                  row=dict(url=u,final=r.url,title=s.title.get_text() if s.title else '',images=images,links=links)
+                  (out/(str(len(seen))+'.html')).write_bytes(r.content)
+                  for v in links:
+                      if urlparse(v).hostname=='yehezkeel.narod.ru' and v not in seen and v not in queue and urlparse(v).path.lower().endswith(('.html','.htm','/')):queue.append(v)
+                  print('PAGE',u,'IMAGES',len(images),'TITLE',row['title'])
+              except Exception as e:row=dict(url=u,error=str(e));print('ERROR',u,str(e))
+              rows.append(row)
+          print('SEEDS',len(seeds),'PAGES',len(rows),'SUCCESS',sum('images' in r for r in rows))
+          (out/'report.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: author-mirror-evidence
+          path: /tmp/author-mirror/
