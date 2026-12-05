@@ -1,0 +1,45 @@
+name: Audit Volshebstvo font
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-volshebstvo-font.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          pip install playwright
+          playwright install --with-deps chromium
+          mkdir -p /tmp/font-audit
+          python3 -m http.server 8765 >/tmp/server.log 2>&1 &
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              browser=p.chromium.launch()
+              page=browser.new_page(viewport={'width':1280,'height':900})
+              requests=[]
+              page.on('response',lambda r: requests.append([r.status,r.url]) if 'woff' in r.url else None)
+              page.route('**/*',lambda r:r.continue_() if r.request.url.startswith('http://127.0.0.1:8765/') else r.abort())
+              page.goto('http://127.0.0.1:8765/volshebstvo.html')
+              result=page.evaluate("""async()=>{await document.fonts.ready;const loaded=await document.fonts.load('20px Oranienbaum','Что такое волшебство');return {loaded:loaded.map(f=>({family:f.family,status:f.status,range:f.unicodeRange})),styles:Array.from(document.querySelectorAll('h1,h2,p,span')).filter(e=>e.innerText && e.innerText.trim().length>20).slice(0,40).map(e=>{let s=getComputedStyle(e);return {text:e.innerText.slice(0,100),family:s.fontFamily,size:s.fontSize,weight:s.fontWeight,lineHeight:s.lineHeight,color:s.color}})}}""")
+              result['font_requests']=requests
+              print(json.dumps(result,ensure_ascii=False,indent=2))
+              Path('/tmp/font-audit/report.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
+              page.screenshot(path='/tmp/font-audit/page.png',full_page=True)
+              assert result['loaded'] and all(f['status']=='loaded' for f in result['loaded'])
+              browser.close()
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: volshebstvo-font-audit
+          path: /tmp/font-audit/
