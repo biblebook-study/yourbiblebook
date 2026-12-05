@@ -1,0 +1,32 @@
+name: Audit image identifiers
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-image-identifiers.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          python3 - <<'PY'
+          import requests,json
+          from pathlib import Path
+          rows=[]
+          for host in ['i.yourbiblebook.ru/u/','yourbiblebook.ru/_s/i/u/','www.yourbiblebook.ru/_s/i/u/']:
+              for ident in ['af/f1aa58be4411e3815032d0c45aa83f','e2/5db416bcda11e38efd91e7c45aa83f','d5/6d253af82811e5b15c8180bcc7380a']:
+                  target=host+ident+'/'
+                  try:
+                      r=requests.get('https://web.archive.org/cdx/search/cdx',params={'url':target,'matchType':'prefix','output':'json','fl':'timestamp,original,statuscode,mimetype,digest,length'},timeout=35)
+                      r.raise_for_status()
+                      row=dict(target=target,records=r.json() if r.text.strip() else [])
+                  except Exception as e:row=dict(target=target,error=str(e))
+                  rows.append(row);print(json.dumps(row,ensure_ascii=False),flush=True)
+          Path('/tmp/identifier-report.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-identifier-evidence
+          path: /tmp/identifier-report.json
