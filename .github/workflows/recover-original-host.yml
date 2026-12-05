@@ -1,0 +1,61 @@
+name: Recover original image host
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/recover-original-host.yml'
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p /tmp/original-host
+          python3 - <<'PY'
+          import sys,json
+          from pathlib import Path
+          from urllib.parse import quote
+          from urllib.request import urlopen,Request
+          sys.path.insert(0,'scripts')
+          from verify_assets import refs,local
+          missing=set()
+          for p in Path('.').rglob('*.html'):
+              try: rr=refs(p.read_bytes())
+              except UnicodeDecodeError: continue
+              for tag,u in rr:
+                  d=local(str(p),u)
+                  if d and d.startswith('_s/i/') and not Path(d).exists(): missing.add(d)
+          header='_s/i/u/pic/ef/0c2070590d11e39dcc5d46f3284aaa/-/5_.jpg'
+          paths=[header]+[d for d in sorted(missing) if d!=header][:9]
+          report=[]
+          for d in paths:
+              original='http://i.yourbiblebook.ru/'+quote(d[len('_s/i/'):],safe='/')
+              for scheme in ('http','https'):
+                  url='https://web.archive.org/web/20221007050213id_/'+original.replace('http:',scheme+':',1)
+                  try:
+                      with urlopen(Request(url,headers={'User-Agent':'Mozilla/5.0'}),timeout=30) as r:
+                          data=r.read(20000000)
+                          typ=r.headers.get('Content-Type','')
+                          final=r.geturl()
+                      valid=data.startswith((b'\xff\xd8\xff',b'\x89PNG\r\n\x1a\n',b'GIF87a',b'GIF89a')) and typ.startswith('image/')
+                      print('RESULT',d,typ,len(data),valid,final,flush=True)
+                      report.append(dict(path=d,url=url,final=final,valid=valid,size=len(data)))
+                      if valid:
+                          out=Path('/tmp/original-host/files')/d
+                          out.parent.mkdir(parents=True,exist_ok=True)
+                          out.write_bytes(data)
+                          break
+                  except Exception as e:
+                      print('ERROR',url,str(e),flush=True)
+                      report.append(dict(path=d,url=url,error=str(e)))
+          Path('/tmp/original-host/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('Missing original host paths:',len(missing))
+          print('Valid image responses:',sum(r.get('valid',False) for r in report))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: original-host-candidates
+          path: /tmp/original-host/
