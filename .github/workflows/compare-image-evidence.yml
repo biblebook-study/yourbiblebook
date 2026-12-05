@@ -1,0 +1,70 @@
+name: Compare image evidence
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/compare-image-evidence.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: full-catalog-image-matches
+          run-id: 47518675863
+          github-token: ${{ github.token }}
+          path: /tmp/full
+      - uses: actions/download-artifact@v4
+        with:
+          name: illustration-context-report
+          run-id: 47516536733
+          github-token: ${{ github.token }}
+          path: /tmp/previous
+      - uses: actions/download-artifact@v4
+        with:
+          name: classified-resource-paths
+          run-id: 47518417001
+          github-token: ${{ github.token }}
+          path: /tmp/paths
+      - run: |
+          mkdir -p /tmp/evidence
+          python3 - <<'PY'
+          import json,re
+          from pathlib import Path
+          full=json.loads(Path('/tmp/full/report.json').read_text())
+          previous=[]
+          for p in Path('/tmp/previous').rglob('*.json'):
+              previous.append(dict(file=str(p),data=json.loads(p.read_text())))
+          paths=json.loads(Path('/tmp/paths/report.json').read_text())['author_image_path']
+          def ident(s):
+              m=re.search(r'/image/(i[0-9a-f]+)/',s)
+              return m.group(1) if m else None
+          def walk(x):
+              if isinstance(x,dict):
+                  yield x
+                  for v in x.values(): yield from walk(v)
+              elif isinstance(x,list):
+                  for v in x: yield from walk(v)
+          results=[]
+          for r in full:
+              top=r['candidates']
+              if not top: continue
+              records=[x for p in previous for x in walk(p['data']) if r['path'] in x.values()]
+              ids={ident(u) for x in records for u in re.findall(r'https?://[^\s"<>]+',json.dumps(x))}-{None}
+              agreement=ident(top[0]['url']) in ids
+              results.append(dict(path=r['path'],full_top=top[0],previous_candidate_agreement=agreement,previous_records=records))
+              print('EVIDENCE',r['path'],top[0]['score'],agreement)
+          unmatched=[r for r in paths if r['path'] not in {x['path'] for x in full}]
+          for r in unmatched: print('UNMATCHED',r['path'],sorted({x['kind'] for x in r['references']}))
+          print('Agreement with previous candidate set:',sum(x['previous_candidate_agreement'] for x in results))
+          print('Unmatched paths:',len(unmatched))
+          Path('/tmp/evidence/report.json').write_text(json.dumps(dict(results=results,unmatched=unmatched),ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cross-checked-image-evidence
+          path: /tmp/evidence/
