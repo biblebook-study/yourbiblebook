@@ -78,3 +78,5 @@ jobs:
         with:
           name: complete-image-inventory
           path: /tmp/image-inventory/
+
+# Recount after archive and Zechariah image recovery.
