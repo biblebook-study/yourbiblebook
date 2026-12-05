@@ -1,0 +1,64 @@
+name: Recover final Ezekiel candidates
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/recover-final-ezekiel.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          name: ezekiel-order-comparison
+          run-id: 47524363877
+          github-token: ${{ github.token }}
+          path: /tmp/comparison
+      - uses: actions/download-artifact@v4
+        with:
+          name: ezekiel-ordered-catalog
+          run-id: 47523698003
+          github-token: ${{ github.token }}
+          path: /tmp/catalog
+      - run: |
+          pip install Pillow
+          mkdir -p /tmp/final
+          python3 - <<'PY'
+          import json,io,urllib.request
+          from pathlib import Path
+          from PIL import Image,ImageChops,ImageStat
+          rows=json.loads(Path('/tmp/comparison/report.json').read_text())
+          catalog=json.loads(Path('/tmp/catalog/catalog.json').read_text())
+          report=[]
+          for n in ('46','47'):
+              section=next(s for s in catalog if 'глава-'+n+'/' in s['url'])
+              images=[]
+              for im in section['images']:
+                  try:
+                      with urllib.request.urlopen(urllib.request.Request(im['src'],headers={'User-Agent':'Mozilla/5.0'}),timeout=25) as f: data=f.read()
+                      pic=Image.open(io.BytesIO(data)).convert('RGB').resize((128,128))
+                      images.append((im,pic))
+                  except Exception as e: print('Unavailable',im['src'],e)
+              for r in rows:
+                  if str(r['chapter'])!=n: continue
+                  p=Path(r['original']['path'])
+                  item=dict(chapter=n,path=str(p),order=r['order'],exists=p.exists(),candidates=r['candidates'])
+                  if p.exists():
+                      a=Image.open(p).convert('RGB').resize((128,128))
+                      item['pixel_matches']=[im['order'] for im,b in images if ImageChops.difference(a,b).getbbox() is None]
+                  else:
+                      item['ordered_source']=next((im['src'] for im,b in images if im['order']==r['order']),None)
+                  report.append(item)
+                  print('EVIDENCE',json.dumps(item,ensure_ascii=False))
+          Path('/tmp/final/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-ezekiel-evidence
+          path: /tmp/final/
