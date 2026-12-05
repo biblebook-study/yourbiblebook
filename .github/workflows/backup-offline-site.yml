@@ -1,0 +1,31 @@
+name: Backup offline site
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/backup-offline-site.yml']
+permissions:
+  contents: read
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          mkdir -p /tmp/backup
+          git archive --format=zip --prefix=yourbiblebook/ HEAD -- . ':!.github' ':!scripts' > /tmp/backup/yourbiblebook-study-preliminary.zip
+          unzip -tq /tmp/backup/yourbiblebook-study-preliminary.zip
+          git rev-parse HEAD > /tmp/backup/commit.txt
+          printf '%s\n' 'Preliminary backup: five original image paths remain unresolved; final browser verification pending.' > /tmp/backup/STATUS.txt
+          cd /tmp/backup
+          sha256sum yourbiblebook-study-preliminary.zip > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yourbiblebook-preliminary-backup
+          path: /tmp/backup/
+          retention-days: 90
