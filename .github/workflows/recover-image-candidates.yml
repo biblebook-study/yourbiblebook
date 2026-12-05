@@ -1,0 +1,71 @@
+name: Recover image candidates
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/recover-image-candidates.yml'
+permissions:
+  contents: read
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Retrieve archived original images
+        run: |
+          mkdir -p /tmp/recovered-images
+          python3 - <<'PY'
+          import sys, json, hashlib
+          from pathlib import Path
+          from urllib.parse import quote
+          from urllib.request import urlopen, Request
+          from concurrent.futures import ThreadPoolExecutor
+          sys.path.insert(0,'scripts')
+          from verify_assets import refs, local
+          from verify_texts import git
+          files = set(git('ls-files','-z').decode().split('\0')) - {''}
+          targets = {}
+          for page in sorted(files):
+              if not page.endswith('.html'):
+                  continue
+              try:
+                  rr = refs(Path(page).read_bytes())
+              except UnicodeDecodeError:
+                  continue
+              for tag,url in rr:
+                  dest = local(page,url)
+                  if dest and dest not in files and dest.startswith('_s/') and Path(dest).suffix.lower() in ('.jpg','.jpeg','.png','.gif','.webp'):
+                      targets.setdefault(dest,set()).add(page)
+          root = Path('/tmp/recovered-images')
+          def retrieve(item):
+              dest,pages = item
+              url = 'https://web.archive.org/web/20221007050213id_/http://yourbiblebook.ru/' + quote(dest,safe='/')
+              result = dict(path=dest,pages=len(pages),source=url,status='unavailable')
+              try:
+                  with urlopen(Request(url,headers={'User-Agent':'Mozilla/5.0'}),timeout=25) as r:
+                      raw = r.read(25000001)
+                      result['resolved_url'] = r.geturl()
+                      kind = r.headers.get_content_type()
+                  valid = (raw.startswith(b'\xff\xd8\xff') or raw.startswith(b'\x89PNG\r\n\x1a\n') or raw.startswith((b'GIF87a',b'GIF89a')) or (raw[:4]==b'RIFF' and raw[8:12]==b'WEBP'))
+                  if valid and kind.startswith('image/') and len(raw)<=25000000:
+                      p=root/'files'/dest
+                      p.parent.mkdir(parents=True,exist_ok=True)
+                      p.write_bytes(raw)
+                      result.update(status='candidate',sha256=hashlib.sha256(raw).hexdigest(),size=len(raw))
+                  else:
+                      result['reason']='Response is not a validated image candidate'
+              except Exception as e:
+                  result['reason']=str(e)
+              print(result['status'],dest,flush=True)
+              return result
+          with ThreadPoolExecutor(max_workers=3) as pool:
+              report=list(pool.map(retrieve,sorted(targets.items(),key=lambda x:-len(x[1]))))
+          (root/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('Candidates:',sum(r['status']=='candidate' for r in report),'of',len(report))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recovered-image-candidates
+          path: /tmp/recovered-images/
