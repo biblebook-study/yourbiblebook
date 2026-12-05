@@ -1,0 +1,4 @@
+#slider-box.local-slider-ready { position: relative; display: block; height: 240px; overflow: hidden; padding: 0; margin: 0; list-style: none; }
+#slider-box.local-slider-ready > li { position: absolute; inset: 0; display: block !important; opacity: 0; transition: opacity .6s ease; pointer-events: none; }
+#slider-box.local-slider-ready > li.local-active { opacity: 1; pointer-events: auto; }
+@media (prefers-reduced-motion: reduce) { #slider-box.local-slider-ready > li { transition: none; } }
