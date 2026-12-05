@@ -31,11 +31,13 @@ jobs:
               try: s=f.read_text()
               except UnicodeError: continue
               Parser().feed(s)
+          assert not rows, rows
           print('TOTAL',len(rows),'UNIQUE',len(set(r['url'] for r in rows)))
           print('HOSTS',collections.Counter(urlsplit(r['url']).hostname for r in rows))
           for r in rows: print('LINK',json.dumps(r,ensure_ascii=False))
           Path('/tmp/external-links.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
           PY
+      - run: python3 scripts/verify_texts.py && python3 scripts/verify_assets.py
       - uses: actions/upload-artifact@v4
         with:
           name: external-hyperlink-inventory
