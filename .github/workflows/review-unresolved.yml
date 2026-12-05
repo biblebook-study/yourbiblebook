@@ -1,0 +1,56 @@
+name: Review unresolved illustrations
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/review-unresolved.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-checked-image-evidence
+          run-id: 47518803696
+          github-token: ${{ github.token }}
+          path: /tmp/evidence
+      - uses: actions/download-artifact@v4
+        with:
+          name: full-catalog-image-matches
+          run-id: 47518675863
+          github-token: ${{ github.token }}
+          path: /tmp/full
+      - run: |
+          mkdir -p /tmp/review
+          python3 - <<'PY'
+          import json,html
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          e=json.loads(Path('/tmp/evidence/report.json').read_text())
+          full=json.loads(Path('/tmp/full/report.json').read_text())
+          esc=html.escape
+          out=['<!doctype html><meta charset="utf-8"><title>Author illustration review</title><style>body{font:16px sans-serif;max-width:1200px;margin:auto}section{border-bottom:1px solid #aaa;padding:20px}figure{display:inline-block;width:220px;vertical-align:top}img{max-width:220px;max-height:200px}small{overflow-wrap:anywhere}</style><h1>Unresolved author illustrations</h1>']
+          n=0
+          for r in full:
+              if Path(r['path']).exists(): continue
+              n+=1
+              out.append('<section><h2>'+esc(r['path'])+'</h2>')
+              for c in r['candidates']:
+                  u=c['url']
+                  if urlsplit(u).hostname!='image.jimcdn.com': continue
+                  out.append('<figure><img loading="lazy" src="'+esc(u,quote=True)+'"><figcaption>'+str(c['score'])+' <a href="'+esc(c['source_page'],quote=True)+'">Jimdo</a><br><small>'+esc(c['original_page'])+'</small></figcaption></figure>')
+              out.append('</section>')
+          for r in e['unmatched']:
+              if not Path(r['path']).exists(): out.append('<section><h2>'+esc(r['path'])+'</h2><p>CSS background</p></section>')
+          Path('/tmp/review/index.html').write_text(''.join(out))
+          print('Unresolved HTML illustration paths:',n)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unresolved-illustration-gallery
+          path: /tmp/review/
