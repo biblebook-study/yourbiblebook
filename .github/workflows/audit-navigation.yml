@@ -58,7 +58,8 @@ jobs:
               print(k,len(v),'unique hrefs',len({x[1] for x in v}))
               for x in v[:200]: print(x)
           Path('/tmp/navigation/report.json').write_text(json.dumps(dict(pages=len(pages),links=len(links),issues=issues),ensure_ascii=False,indent=2))
-          print('Pages:',len(pages),'Links:',len(links))
+          print('Pages:',len(pages),'Links:',len(links),'Issues:',sum(map(len,issues.values())))
+          assert not issues, issues
           PY
       - uses: actions/upload-artifact@v4
         with:
