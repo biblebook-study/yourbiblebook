@@ -1,0 +1,63 @@
+name: Audit advertising residue
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-ad-residue.yml','**.html','**.js']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          mkdir -p /tmp/ad-audit
+          python3 - <<'PY'
+          import re,json,subprocess
+          from pathlib import Path
+          from html.parser import HTMLParser
+          from collections import Counter
+          patterns={
+            'adsense':r'googlesyndication\.com|adsbygoogle|google_ad_client|google_ad_slot',
+            'analytics':r'google-analytics\.com|googletagmanager\.com|\bga\s*\(|\bgtag\s*\(',
+            'metrika':r'mc\.yandex\.(ru|com)|Ya\.Metrika|\bym\s*\(\s*\d+',
+            'setup_panel':r'setup-bottom-panel|block-type-siteinfo|Конструктор сайтов Setup',
+            'counters':r'block-type-counters',
+            'advertising':r'betweendigital|id\s*=\s*["\']ads["\']'
+          }
+          class P(HTMLParser):
+              def __init__(self):
+                  super().__init__(); self.stack=[]; self.hits=[]
+              def scan(self,s):
+                  for k,v in patterns.items():
+                      if re.search(v,s,re.I):
+                          self.hits.append(dict(kind=k,line=self.getpos()[0],protected=any('block-text' in x for _,x in self.stack),script_block=any('b_script_93589' in x for _,x in self.stack)))
+              def handle_starttag(self,t,a):
+                  if t not in ('area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr'):
+                      self.stack.append((t,' '.join(v or '' for k,v in a if k in ('id','class'))))
+                  self.scan(self.get_starttag_text())
+              def handle_endtag(self,t):
+                  for i in range(len(self.stack)-1,-1,-1):
+                      if self.stack[i][0]==t: del self.stack[i:]; break
+              def handle_data(self,d): self.scan(d)
+          report={}
+          for branch in ('original','study'):
+              hits=[]; pages=0
+              for p in Path('.').rglob('*.html'):
+                  try:
+                      raw=(subprocess.check_output(['git','show','517c12ed0ba0c2b5f6a1922b3d91b0de01e9d5a2:'+str(p)],stderr=subprocess.DEVNULL) if branch=='original' else p.read_bytes()).decode('utf-8-sig')
+                  except (UnicodeDecodeError,subprocess.CalledProcessError): continue
+                  parser=P(); parser.feed(raw); pages+=1
+                  hits.extend(dict(page=str(p),**h) for h in parser.hits)
+              report[branch]=hits
+              print(branch,'pages',pages,'markers',dict(Counter(h['kind'] for h in hits)),'inside block-text',dict(Counter(h['kind'] for h in hits if h['protected'])),'inside b_script_93589',dict(Counter(h['kind'] for h in hits if h['script_block'])))
+          Path('/tmp/ad-audit/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          PY
+          python3 scripts/verify_texts.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: advertising-residue-audit
+          path: /tmp/ad-audit/
