@@ -1,0 +1,52 @@
+name: Check March 2016 chapter 47
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/check-march2016-chapter47.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          pip install requests beautifulsoup4 pillow
+          python3 - <<'PY'
+          import requests,io,json,hashlib
+          from bs4 import BeautifulSoup
+          from PIL import Image
+          from pathlib import Path
+          from urllib.parse import urljoin,unquote
+          out=Path('/tmp/march47');out.mkdir()
+          prefix='https://web.archive.org/web/20160331115916'
+          original='http://yourbiblebook.ru/khram-iezekiilya-glava-47'
+          rows=[];targets=set()
+          for mode in ['id_','']:
+              try:
+                  r=requests.get(prefix+mode+'/'+original,timeout=45);r.raise_for_status()
+                  (out/('page'+mode+'.html')).write_bytes(r.content)
+                  s=BeautifulSoup(r.content,'html.parser')
+                  print('PAGE',r.url,'IMAGES',len(s.find_all('img')))
+                  for i in s.find_all('img'):
+                      src=i.get('src','');print('IMAGE',src)
+                      if '47,8-10' in unquote(src):
+                          targets.add(src if src.startswith('https://web.archive.org/') else prefix+'im_/'+urljoin(original,src))
+              except Exception as e:print('PAGE ERROR',mode,str(e))
+          for u in sorted(targets):
+              try:
+                  r=requests.get(u,timeout=45)
+                  row=dict(url=u,final=r.url,status=r.status_code,size=len(r.content),sha256=hashlib.sha256(r.content).hexdigest())
+                  try:
+                      im=Image.open(io.BytesIO(r.content));im.load();row.update(valid=True,dimensions=im.size)
+                      if r.ok:(out/'candidate.jpg').write_bytes(r.content)
+                  except Exception:row['valid']=False
+              except Exception as e:row=dict(url=u,error=str(e))
+              rows.append(row);print('RESULT',json.dumps(row))
+          (out/'report.json').write_text(json.dumps(rows,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: march2016-chapter47-evidence
+          path: /tmp/march47/
