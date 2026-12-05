@@ -1,0 +1,51 @@
+name: Browser rendering audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-browser.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+      - run: |
+          mkdir -p /tmp/browser-audit /tmp/preview
+          ln -s "$PWD" /tmp/preview/yourbiblebook
+          python3 -m http.server 8765 --directory /tmp/preview >/tmp/preview-server.log 2>&1 &
+          python3 - <<'PY'
+          from playwright.sync_api import sync_playwright
+          from pathlib import Path
+          import json,re
+          from urllib.parse import quote
+          report=[]
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch()
+              for name in ['index.html','002.html','017.html','khram-iezekiilya-glava-40.html','kniga-zakharii-glava-14.html','den-gospoden-glava-04.html']:
+                  if not Path(name).is_file(): continue
+                  page=browser.new_page(viewport={'width':1366,'height':900})
+                  requests=[]; failures=[]
+                  page.on('request',lambda r:requests.append(r.url))
+                  page.on('requestfailed',lambda r:failures.append(r.url))
+                  page.route('**/*',lambda route:route.continue_() if route.request.url.startswith('http://localhost:8765/') else route.abort())
+                  page.goto('http://localhost:8765/yourbiblebook/'+quote(name),wait_until='load',timeout=30000)
+                  page.screenshot(path='/tmp/browser-audit/'+name+'.png',full_page=True,timeout=30000)
+                  broken=page.locator('img').evaluate_all('(imgs)=>imgs.filter(i=>!i.complete||!i.naturalWidth).map(i=>i.getAttribute("src"))')
+                  ads=[u for u in requests if re.search(r'betweendigital|googlesyndication|google-analytics|googletagmanager|mc\.yandex|doubleclick',u,re.I)]
+                  report.append(dict(page=name,advertising_requests=ads,broken_images=broken,failed_requests=failures))
+                  print(name,'advertising requests',len(ads),'broken images',len(broken))
+                  page.close()
+              browser.close()
+          Path('/tmp/browser-audit/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-rendering-audit
+          path: /tmp/browser-audit/
