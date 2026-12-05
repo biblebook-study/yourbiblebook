@@ -1,0 +1,41 @@
+name: Preserve original fonts over HTTPS
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/fix-font-https.yml']
+permissions:
+  contents: write
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          n=0
+          for p in Path('.').rglob('*'):
+              if not p.is_file() or '.git' in p.parts or p.suffix.lower() not in ('.html','.css'): continue
+              data=p.read_bytes()
+              try: data.decode('utf-8')
+              except UnicodeDecodeError: continue
+              updated=data.replace(b'http://fonts.googleapis.com/',b'https://fonts.googleapis.com/').replace(b'http://fonts.gstatic.com/',b'https://fonts.gstatic.com/')
+              if updated!=data:
+                  p.write_bytes(updated)
+                  n+=1
+          print('FONT URL FILES',n)
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add -u
+          if ! git diff --cached --quiet; then
+            git commit -m "Preserve original font families over HTTPS"
+            git pull --rebase origin study
+            git push origin HEAD:study
+          fi
