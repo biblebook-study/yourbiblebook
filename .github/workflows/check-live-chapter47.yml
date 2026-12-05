@@ -1,0 +1,33 @@
+name: Check live chapter 47
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/check-live-chapter47.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          pip install requests beautifulsoup4 pillow
+          python3 - <<'PY'
+          import requests,io
+          from bs4 import BeautifulSoup
+          from urllib.parse import urljoin
+          from PIL import Image
+          u='https://biblebook-study.github.io/yourbiblebook/khram-iezekiilya-glava-47.html'
+          r=requests.get(u,timeout=30);print('PAGE',r.status_code);r.raise_for_status()
+          s=BeautifulSoup(r.content,'html.parser')
+          print('TITLE',s.title.get_text())
+          for i in s.find_all('img'):
+              v=urljoin(u,i['src'])
+              try:
+                  a=requests.get(v,timeout=30)
+                  try:
+                      im=Image.open(io.BytesIO(a.content));im.load();valid=True
+                  except Exception:valid=False
+                  print('IMAGE',v,a.status_code,len(a.content),'VALID',valid)
+              except Exception as e:print('ERROR',v,str(e))
+          PY
