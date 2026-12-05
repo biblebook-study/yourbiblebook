@@ -1,0 +1,41 @@
+name: Install verified identical background
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/install-layout-equivalence.yml']
+permissions:
+  contents: write
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib,base64
+          source=Path('_s/i/u/pic/07/e4329621e511e38864a02b6f6b2996/-/Тора.jpg')
+          target=Path('_s/i/u/pic/9c/b124c2534d11e28fb3d8b987fad45c/-/Тора.jpg')
+          data=source.read_bytes()
+          assert data.startswith(b'\xff\xd8\xff')
+          assert base64.b32encode(hashlib.sha1(data).digest()).decode()=='EW25KMMT5N2PI6SZ7VAMUN2TK5UVWIMA'
+          if not target.exists():
+              target.parent.mkdir(parents=True,exist_ok=True)
+              with target.open('xb') as f: f.write(data)
+          assert target.read_bytes()==data
+          print('VERIFIED',target)
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add _s/i/u/
+          if ! git diff --cached --quiet; then
+            git commit -m "Restore original Torah background by archive digest"
+            git pull --rebase origin study
+            git push origin HEAD:study
+          fi
