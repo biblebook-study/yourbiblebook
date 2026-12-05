@@ -1,0 +1,72 @@
+name: Audit all historical backgrounds
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-all-backgrounds.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          pip install beautifulsoup4 requests playwright
+          playwright install --with-deps chromium
+          mkdir -p /tmp/background-audit
+          python3 - <<'PY'
+          import subprocess,json,re,hashlib,threading,http.server
+          from pathlib import Path
+          from urllib.parse import unquote,urlsplit,quote
+          from bs4 import BeautifulSoup
+          from playwright.sync_api import sync_playwright
+          root=Path.cwd()
+          original='517c12ed0ba0c2b5f6a1922b3d91b0de01e9d5a2'
+          def inventory(s):
+              soup=BeautifulSoup(s,'html.parser')
+              return [{'class':e.get('class',[]),'style':e.get('style',''),'images':[i.get('src') for i in e.select('img')]} for e in soup.select('.block-type-mainimg,.block-type-rotator,.block-type-logo')]
+          class Handler(http.server.SimpleHTTPRequestHandler):
+              def translate_path(self,p): return str(root/unquote(urlsplit(p).path).removeprefix('/yourbiblebook/').lstrip('/'))
+              def log_message(self,*a): pass
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',8765),Handler)
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          base='http://127.0.0.1:8765/yourbiblebook/'
+          rows=[]
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch()
+              page=browser.new_page(viewport={'width':1280,'height':900})
+              page.route('**/*',lambda r:r.continue_() if r.request.url.startswith(base) else r.abort())
+              for f in sorted(root.glob('*.html')):
+                  try: s=f.read_text()
+                  except UnicodeError: continue
+                  old=subprocess.check_output(['git','show',original+':'+f.name]).decode()
+                  a,b=inventory(old),inventory(s)
+                  page.goto(base+quote(f.name))
+                  rendered=page.evaluate("""()=>[...document.querySelectorAll('.block-type-mainimg,.block-type-rotator,.block-type-logo')].map(e=>{let s=getComputedStyle(e),r=e.getBoundingClientRect();return {class:e.className,background:s.backgroundImage,display:s.display,visibility:s.visibility,width:r.width,height:r.height,x:r.x,y:r.y}})""")
+                  assets=[]
+                  for e in b:
+                      for u in re.findall(r'url\\(([^)]+)\\)',e['style'])+e['images']:
+                          p=Path(unquote(u.strip('"'+chr(39))))
+                          if p.is_file():
+                              data=p.read_bytes()
+                              oldblob=subprocess.run(['git','show',original+':'+str(p)],capture_output=True)
+                              assets.append({'path':str(p),'sha256':hashlib.sha256(data).hexdigest(),'original_present':oldblob.returncode==0,'original_identical':oldblob.returncode==0 and oldblob.stdout==data})
+                          else: assets.append({'path':str(p),'missing':True})
+                  rows.append({'page':f.name,'original':a,'study':b,'assignments_equal':a==b,'rendered':rendered,'assets':assets})
+                  if f.name=='index.html' or f.name.startswith('chast-') or 'zakharii' in f.name:
+                      page.screenshot(path='/tmp/background-audit/'+f.stem+'.png')
+              browser.close()
+          Path('/tmp/background-audit/report.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          print('PAGES',len(rows),'CHANGED ASSIGNMENTS',sum(not r['assignments_equal'] for r in rows))
+          print('PAGES WITH RESTORED TOP ASSETS',sum(any(not a.get('original_present',False) and not a.get('missing') for a in r['assets']) for r in rows))
+          for r in rows:
+              if r['page'].startswith('chast-') or r['page']=='index.html' or 'zakharii' in r['page']: print('DETAIL',json.dumps(r,ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: all-background-audit
+          path: /tmp/background-audit/
