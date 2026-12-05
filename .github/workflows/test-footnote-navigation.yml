@@ -45,14 +45,16 @@ jobs:
                       try:
                           link=page.locator('a[href]').nth(c['i'])
                           fragment=unquote(urlsplit(c['href']).fragment)
-                          link.click(timeout=3000)
+                          link.click(timeout=1500)
+                          page.wait_for_timeout(150)
                           actual=unquote(urlsplit(page.url).fragment)
                           target=page.evaluate("(f)=>!!(document.getElementById(f)||document.getElementsByName(f).length)",fragment)
-                          rows.append(dict(page=f.name,href=c['href'],ok=actual==fragment and target))
+                          rows.append(dict(page=f.name,href=c['href'],ok=actual==fragment and target,actual=actual,target=target))
                       except Exception as e: rows.append(dict(page=f.name,href=c['href'],ok=False,error=str(e)))
               browser.close()
           Path('/tmp/footnote-browser.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
           print('TESTED',len(rows),'FAILED',sum(not r['ok'] for r in rows))
+          for r in [r for r in rows if not r['ok']][:25]: print('DIAGNOSTIC',json.dumps(r,ensure_ascii=False))
           assert len(rows)==298 and all(r['ok'] for r in rows)
           PY
       - uses: actions/upload-artifact@v4
