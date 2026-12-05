@@ -1,0 +1,40 @@
+name: Search independent archive for originals
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/search-commoncrawl-originals.yml']
+permissions:
+  contents: read
+jobs:
+  search:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - run: |
+          python3 - <<'PY'
+          import urllib.request,urllib.parse,json,time
+          from pathlib import Path
+          prefixes=['af/f1aa58be4411e3815032d0c45aa83f/-/47,8-10.jpg','e2/5db416bcda11e38efd91e7c45aa83f/-/40,6.jpg','d5/6d253af82811e5b15c8180bcc7380a/-/Волшебство.jpg','pic/6f/135720be3011e38a7e741c4019a22d/-/40,2 .jpg']
+          rows=[]
+          for index in ['CC-MAIN-2016-22','CC-MAIN-2017-26','CC-MAIN-2018-43','CC-MAIN-2020-05','CC-MAIN-2022-40']:
+              for path in prefixes:
+                  if Path('_s/i/u/'+path).exists(): continue
+                  query=urllib.parse.urlencode({'url':'i.yourbiblebook.ru/u/'+urllib.parse.quote(path,safe='/'),'output':'json'})
+                  try:
+                      with urllib.request.urlopen('https://index.commoncrawl.org/'+index+'-index?'+query,timeout=25) as r:
+                          records=[json.loads(line) for line in r if line.strip()]
+                      rows.extend(dict(path=path,index=index,record=x) for x in records)
+                      print('MATCH',index,path,len(records),flush=True)
+                  except Exception as e: print('SEARCH',index,path,str(e),flush=True)
+                  time.sleep(2)
+          Path('/tmp/commoncrawl.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          print('RECORDS',len(rows))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: independent-archive-candidates
+          path: /tmp/commoncrawl.json
