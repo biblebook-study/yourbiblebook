@@ -80,3 +80,5 @@ jobs:
           path: /tmp/image-inventory/
 
 # Recount after archive and Zechariah image recovery.
+
+# Recount after verified archive restoration 9433832.
