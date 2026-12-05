@@ -1,0 +1,69 @@
+name: Audit all author page rendering
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-all-rendering.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - run: |
+          pip install playwright
+          python3 -m playwright install --with-deps chromium
+          mkdir -p /tmp/web /tmp/render-audit
+          ln -s "$PWD" /tmp/web/yourbiblebook
+          python3 -m http.server 8765 --directory /tmp/web >/tmp/server.log 2>&1 &
+          python3 - <<'PY'
+          from pathlib import Path
+          from urllib.parse import quote
+          from playwright.sync_api import sync_playwright
+          import json,re
+          pages=[]
+          for p in Path('.').rglob('*.html'):
+              if '.git' in p.parts: continue
+              try: p.read_text(encoding='utf-8')
+              except UnicodeDecodeError: continue
+              pages.append(p)
+          report=[]
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch()
+              context=browser.new_context(viewport={'width':1440,'height':1000})
+              for p in sorted(pages):
+                  page=context.new_page()
+                  external=[]; errors=[]
+                  def route(r):
+                      if r.request.url.startswith('http://127.0.0.1:8765/'): r.continue_()
+                      else:
+                          external.append(r.request.url)
+                          r.abort()
+                  page.route('**/*',route)
+                  page.on('pageerror',lambda e: errors.append(str(e)))
+                  row={'page':str(p)}
+                  try:
+                      response=page.goto('http://127.0.0.1:8765/yourbiblebook/'+quote(str(p)),wait_until='load',timeout=20000)
+                      row['status']=response.status
+                      row['broken_images']=page.evaluate("Array.from(document.images).filter(i=>!i.complete||!i.naturalWidth).map(i=>i.getAttribute('src'))")
+                      row['title']=page.title()
+                      if p.name=='index.html' or row['broken_images']:
+                          page.screenshot(path='/tmp/render-audit/'+p.name+'.png',timeout=10000)
+                  except Exception as e: row['error']=str(e)
+                  row['external']=external
+                  row['ad_requests']=[u for u in external if re.search('googlesyndication|google-analytics|doubleclick|mc.yandex|betweendigital',u,re.I)]
+                  row['page_errors']=errors
+                  report.append(row)
+                  page.close()
+              browser.close()
+          Path('/tmp/render-audit/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('PAGES',len(report),'BROKEN IMAGE PAGES',sum(bool(r.get('broken_images')) for r in report),'AD REQUESTS',sum(len(r['ad_requests']) for r in report),'PAGE ERRORS',sum(bool(r.get('error') or r['page_errors']) for r in report))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: all-page-rendering-audit
+          path: /tmp/render-audit/
