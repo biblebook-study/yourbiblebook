@@ -1,0 +1,88 @@
+name: Restore remaining Jimdo illustrations
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/restore-remaining-jimdo.yml'
+permissions:
+  contents: write
+  actions: read
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: illustration-context-report
+          run-id: 47516536733
+          github-token: ${{ github.token }}
+          path: /tmp/context
+      - uses: actions/download-artifact@v4
+        with:
+          name: classified-resource-paths
+          run-id: 47518417001
+          github-token: ${{ github.token }}
+          path: /tmp/paths
+      - run: |
+          python3 -m pip install Pillow
+          mkdir -p /tmp/recovery
+          python3 - <<'PY'
+          import json,collections,re,io,hashlib
+          from pathlib import Path
+          from urllib.request import urlopen,Request
+          from urllib.parse import urlsplit
+          from PIL import Image
+          records=json.loads(Path('/tmp/context/report.json').read_text())
+          paths=json.loads(Path('/tmp/paths/report.json').read_text())['author_image_path']
+          allowed={r['path'] for r in paths}
+          by=collections.defaultdict(list)
+          for r in records:
+              c=r['candidates']
+              if not c: continue
+              x=c[0]
+              if x['score']>=.985 and (len(c)==1 or x['score']-c[1]['score']>=.10):
+                  by[x['destination']].append(r)
+          restored=[]
+          for d,rr in sorted(by.items()):
+              p=Path(d)
+              if d not in allowed or p.exists() or len(rr)!=1 or '..' in p.parts: continue
+              r=rr[0]; url=r['image']
+              if urlsplit(url).hostname!='image.jimcdn.com': continue
+              for part in r['attributes'].get('srcset','').split(','):
+                  u=part.strip().split()[0] if part.strip() else ''
+                  if '/transf/none/' in u and urlsplit(u).hostname=='image.jimcdn.com': url=u; break
+              try:
+                  with urlopen(Request(url,headers={'User-Agent':'Mozilla/5.0'}),timeout=30) as resp: data=resp.read(20000000)
+                  im=Image.open(io.BytesIO(data)); fmt=im.format; im.verify()
+                  if fmt!={'.jpg':'JPEG','.jpeg':'JPEG','.png':'PNG','.gif':'GIF'}.get(p.suffix.lower()): continue
+                  # Require matching chapter number when both paths explicitly identify a chapter.
+                  chapter=re.search(r'глава-(\d+)',__import__('urllib.parse',fromlist=['unquote']).unquote(r['source']))
+                  number=re.match(r'(\d+)[,_]',p.name)
+                  if chapter and number and chapter[1]!=number[1]: continue
+                  p.parent.mkdir(parents=True,exist_ok=True); p.write_bytes(data)
+                  restored.append(dict(path=d,source=url,score=r['candidates'][0]['score'],sha256=hashlib.sha256(data).hexdigest()))
+                  print('RESTORED',d,flush=True)
+              except Exception as e: print('ERROR',d,e,flush=True)
+          unresolved=[r for r in paths if not Path(r['path']).is_file()]
+          Path('/tmp/recovery/report.json').write_text(json.dumps(dict(restored=restored,unresolved=unresolved),ensure_ascii=False,indent=2))
+          print('Additional restored:',len(restored),'Remaining author paths:',len(unresolved))
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git add -- _s/i/u/
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Restore additional high-confidence Jimdo illustrations'
+            git push origin HEAD:study
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: remaining-image-recovery
+          path: /tmp/recovery/
