@@ -1,0 +1,103 @@
+name: Final quality report 100.1-100.7
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/final-quality-report.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          mkdir -p /tmp/final-report
+          python3 scripts/verify_texts.py | tee /tmp/final-report/texts.txt
+          python3 scripts/verify_assets.py | tee /tmp/final-report/assets.txt
+          pip install playwright pillow
+          playwright install --with-deps chromium
+      - run: |
+          python3 - <<'PY'
+          import json,hashlib,subprocess,threading,http.server,os
+          from pathlib import Path
+          from html.parser import HTMLParser
+          from urllib.parse import urljoin,urlsplit,unquote
+          from playwright.sync_api import sync_playwright
+          root=Path.cwd()
+          out=Path('/tmp/final-report')
+          base='http://127.0.0.1:8765/yourbiblebook/'
+          pages={}
+          class Parser(HTMLParser):
+              def __init__(self):
+                  super().__init__();self.ids=set();self.links=[]
+              def handle_starttag(self,t,a):
+                  a=dict(a)
+                  self.ids.update(x for x in [a.get('id'),a.get('name')] if x)
+                  if t=='a' and a.get('href'): self.links.append(a['href'])
+          for p in root.glob('*.html'):
+              try: s=p.read_text()
+              except UnicodeError: continue
+              x=Parser();x.feed(s);pages[p.name]=x
+          issues=[];count=0
+          for p,x in pages.items():
+              for href in x.links:
+                  count+=1
+                  u=urlsplit(urljoin(base+p,href))
+                  if u.netloc=='biblebook-study.github.io' or u.netloc=='127.0.0.1:8765':
+                      dest=unquote(u.path).removeprefix('/yourbiblebook/') or 'index.html'
+                      if not (root/dest).is_file() or (u.fragment and dest in pages and unquote(u.fragment) not in pages[dest].ids):
+                          issues.append([p,href])
+                  else: issues.append([p,href])
+          class Handler(http.server.SimpleHTTPRequestHandler):
+              def translate_path(self,path):
+                  return str(root/unquote(urlsplit(path).path).removeprefix('/yourbiblebook/').lstrip('/'))
+              def log_message(self,*a): pass
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',8765),Handler)
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          results=[]
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch()
+              for name in sorted(pages):
+                  page=browser.new_page(viewport={'width':1280,'height':900})
+                  external=[];failed=[];errors=[]
+                  def route(r):
+                      if r.request.url.startswith(base): r.continue_()
+                      else: external.append(r.request.url);r.abort()
+                  page.route('**/*',route)
+                  page.on('response',lambda r: failed.append([r.status,r.url]) if r.status>=400 else None)
+                  page.on('pageerror',lambda e: errors.append(str(e)))
+                  try:
+                      page.goto(base+name,wait_until='load',timeout=20000)
+                      fonts=page.evaluate("""async()=>{await document.fonts.ready;let a={};for(let f of ['PT Sans','Oranienbaum']){try{a[f]=(await document.fonts.load('16px "'+f+'"','Библия Bible')).map(x=>x.status)}catch(e){a[f]=[String(e)]}}return a}""")
+                      broken=page.evaluate("Array.from(document.images).filter(i=>!i.complete||!i.naturalWidth).map(i=>i.getAttribute('src'))")
+                      normal=page.evaluate("({width:document.documentElement.scrollWidth,viewport:innerWidth})")
+                      page.evaluate("document.documentElement.style.zoom='2'")
+                      zoom=page.evaluate("({width:document.documentElement.scrollWidth,viewport:innerWidth,height:document.documentElement.scrollHeight})")
+                      results.append(dict(page=name,external=external,failed=failed,errors=errors,broken=broken,fonts=fonts,normal=normal,zoom200=zoom))
+                  except Exception as e: results.append(dict(page=name,error=str(e)))
+                  finally: page.close()
+              browser.close()
+          files=subprocess.check_output(['git','ls-files','-z']).decode().split('\0')
+          manifest=[]
+          for f in sorted(files):
+              if not f or f.startswith(('.github/','scripts/')): continue
+              p=root/f
+              if p.is_file(): manifest.append(hashlib.sha256(p.read_bytes()).hexdigest()+'  '+f)
+          (out/'SHA256SUMS.txt').write_text('\n'.join(manifest)+'\n')
+          licenses=[str(p.relative_to(root)) for p in (root/'fonts-local').rglob('*') if p.is_file() and ('ofl' in p.name.lower() or 'license' in p.name.lower())]
+          report=dict(pages=len(pages),links=count,link_issues=issues,licenses=licenses,files=len(manifest),browser=results,commit=subprocess.check_output(['git','rev-parse','HEAD']).decode().strip())
+          (out/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('PAGES',len(pages),'LINKS',count,'LINK ISSUES',len(issues),'FILES',len(manifest),'LICENSES',licenses)
+          for key in ['external','failed','errors','broken','error']: print('COUNT',key,sum(len(r.get(key,[])) for r in results))
+          print('ZOOM HORIZONTAL OVERFLOW',sum(r.get('zoom200',{}).get('width',0)>1280 for r in results))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: final-quality-report
+          path: /tmp/final-report/
