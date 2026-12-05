@@ -1,0 +1,54 @@
+name: Compare historical background placement
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/compare-historical-backgrounds.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip install requests beautifulsoup4
+          mkdir -p /tmp/historical-comparison
+          python3 - <<'PY'
+          import requests,json
+          from pathlib import Path
+          from collections import defaultdict
+          from concurrent.futures import ThreadPoolExecutor
+          from bs4 import BeautifulSoup
+          groups=defaultdict(list)
+          for p in sorted(Path('.').glob('*.html')):
+              s=BeautifulSoup(p.read_text(),'html.parser')
+              for e in s.select('.block-type-mainimg'):
+                  groups[e.get('style','')].append(p.name)
+          pages=set([v[0] for v in groups.values()]+['index.html','chast-pervaya-spasenie.html','chast-vtoraya-uchenie-o-tele.html','chast-tretya-osvyaschenie.html','kniga-zakharii-3.html'])
+          def blocks(s):
+              return [{'style':e.get('style',''),'class':e.get('class',[]),'images':[i.get('src') for i in e.select('img')]} for e in s.select('.block-type-mainimg,.block-type-rotator,.block-type-logo')]
+          def check(p):
+              local=BeautifulSoup(Path(p).read_text(),'html.parser')
+              row={'page':p,'study':blocks(local),'attempts':[]}
+              for suffix in [p,p.removesuffix('.html')] if p!='index.html' else ['',p]:
+                  url='https://web.archive.org/web/20221007050213id_/http://yourbiblebook.ru/'+suffix
+                  try:
+                      r=requests.get(url,timeout=18)
+                      soup=BeautifulSoup(r.content,'html.parser')
+                      b=blocks(soup)
+                      row['attempts'].append({'url':r.url,'status':r.status_code,'title':soup.title.get_text() if soup.title else None,'blocks':b})
+                      if r.ok and b:
+                          Path('/tmp/historical-comparison/'+p).write_bytes(r.content)
+                          break
+                  except Exception as e: row['attempts'].append({'url':url,'error':str(e)})
+              return row
+          with ThreadPoolExecutor(max_workers=8) as pool: rows=list(pool.map(check,sorted(pages)))
+          Path('/tmp/historical-comparison/report.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          print('GROUPS',len(groups),'PAGES CHECKED',len(rows),'ARCHIVE HTML WITH BLOCKS',sum(any(a.get('blocks') for a in r['attempts']) for r in rows))
+          for r in rows: print('RESULT',json.dumps(r,ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: historical-background-comparison
+          path: /tmp/historical-comparison/
