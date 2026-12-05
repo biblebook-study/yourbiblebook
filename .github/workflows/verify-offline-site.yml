@@ -1,0 +1,69 @@
+name: Verify offline site
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/verify-offline-site.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - run: |
+          pip install playwright
+          python3 -m playwright install --with-deps chromium firefox
+          mkdir -p /tmp/site /tmp/offline-report
+          ln -s "$PWD" /tmp/site/yourbiblebook
+          python3 -m http.server 8765 --directory /tmp/site >/tmp/server.log 2>&1 &
+          python3 - <<'PY'
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          import json,urllib.parse
+          pages=[]
+          for f in Path('.').rglob('*.html'):
+              try: f.read_text()
+              except UnicodeError: continue
+              pages.append(str(f))
+          assert len(pages)==307,len(pages)
+          base='http://127.0.0.1:8765/yourbiblebook/'
+          report=[]
+          with sync_playwright() as p:
+              for engine in [p.chromium,p.firefox]:
+                  browser=engine.launch()
+                  page=browser.new_page()
+                  external=[];failed=[];errors=[]
+                  def route(r):
+                      if r.request.url.startswith(base): r.continue_()
+                      else:
+                          external.append(r.request.url)
+                          r.abort()
+                  page.route('**/*',route)
+                  page.on('response',lambda r: failed.append(r.url) if r.status>=400 else None)
+                  page.on('pageerror',lambda e: errors.append(str(e)))
+                  for f in sorted(pages):
+                      external.clear();failed.clear();errors.clear()
+                      try:
+                          response=page.goto(base+urllib.parse.quote(f),wait_until='load',timeout=20000)
+                          page.evaluate('document.fonts.ready')
+                          images=page.locator('img').evaluate_all('(imgs)=>imgs.filter(i=>!i.complete||!i.naturalWidth).map(i=>i.getAttribute("src"))')
+                          fonts=page.evaluate('Array.from(document.fonts).map(f=>({family:f.family,status:f.status}))')
+                          record=dict(engine=engine.name,page=f,status=response.status,external=list(external),failed=list(failed),errors=list(errors),images=images,fonts=fonts)
+                      except Exception as e: record=dict(engine=engine.name,page=f,error=str(e))
+                      report.append(record)
+                      if any(record.get(k) for k in ['external','failed','errors','images','error']): print('ISSUE',json.dumps(record,ensure_ascii=False),flush=True)
+                  browser.close()
+          Path('/tmp/offline-report/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('PAGES',len(pages),'BROWSER CHECKS',len(report))
+          for k in ['external','failed','errors','images','error']:
+              print('COUNT',k,sum(bool(r.get(k)) for r in report))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: offline-browser-report
+          path: /tmp/offline-report/
