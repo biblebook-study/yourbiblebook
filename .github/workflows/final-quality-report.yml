@@ -48,6 +48,7 @@ jobs:
           for p,x in pages.items():
               for href in x.links:
                   count+=1
+                  if urlsplit(href).scheme in ('mailto','tel'): continue
                   u=urlsplit(urljoin(canonical+p,href))
                   if u.netloc=='biblebook-study.github.io' and u.path.startswith('/yourbiblebook/'):
                       dest=unquote(u.path).removeprefix('/yourbiblebook/') or 'index.html'
