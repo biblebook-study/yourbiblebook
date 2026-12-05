@@ -1,0 +1,49 @@
+name: Review internal background groups
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/review-internal-backgrounds.yml']
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip install pillow beautifulsoup4
+          mkdir -p /tmp/review
+          python3 - <<'PY'
+          from pathlib import Path
+          from collections import defaultdict
+          from urllib.parse import unquote
+          from PIL import Image,ImageDraw
+          from bs4 import BeautifulSoup
+          import re,json,hashlib,html,shutil
+          groups=defaultdict(list)
+          for p in sorted(Path('.').glob('*.html')):
+              s=BeautifulSoup(p.read_text(),'html.parser')
+              for e in s.select('.block-type-mainimg'):
+                  m=re.search(r'url\(([^)]+)\)',e.get('style',''))
+                  if m: groups[unquote(m[1].strip("'\x22"))].append(p.name)
+          rows=[]; parts=['<meta charset="utf-8"><h1>Internal background review</h1>']
+          for n,(path,pages) in enumerate(sorted(groups.items()),1):
+              p=Path(path); row={'id':n,'path':path,'pages':pages,'count':len(pages),'present':p.exists()}
+              parts.append(f'<h2>{n}. {html.escape(p.name)} — {len(pages)} pages</h2><p>{html.escape(path)}</p>')
+              if p.exists():
+                  im=Image.open(p).convert('RGB'); row['size']=im.size; row['sha256']=hashlib.sha256(p.read_bytes()).hexdigest()
+                  im.save(f'/tmp/review/{n}.png')
+                  parts.append(f'<img src="{n}.png" style="max-width:940px;width:100%">')
+              else: parts.append('<p>Missing image</p>')
+              parts.append('<details><summary>Pages</summary><ul>'+''.join('<li>'+html.escape(x)+'</li>' for x in pages)+'</ul></details>')
+              rows.append(row)
+              print('GROUP',n,path,len(pages),row.get('size'))
+          Path('/tmp/review/index.html').write_text('\n'.join(parts))
+          Path('/tmp/review/report.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          print('GROUPS',len(rows),'PAGES',sum(r['count'] for r in rows))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: internal-background-visual-review
+          path: /tmp/review/
