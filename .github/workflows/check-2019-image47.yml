@@ -1,0 +1,44 @@
+name: Check 2019 image 47
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/check-2019-image47.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          pip install requests pillow
+          python3 - <<'PY'
+          import requests,io,hashlib,json
+          from PIL import Image
+          from pathlib import Path
+          from concurrent.futures import ThreadPoolExecutor
+          out=Path('/tmp/image47');out.mkdir()
+          base='http://i.yourbiblebook.ru/u/af/f1aa58be4411e3815032d0c45aa83f/-/47%2C8-10.jpg'
+          urls=['https://web.archive.org/web/20190202071209'+mode+'/'+u for mode in ['im_','id_',''] for u in [base,base.replace('%2C',','),base.replace('http:','https:')]]
+          def check(item):
+              n,u=item
+              try:
+                  r=requests.get(u,timeout=40)
+                  row=dict(url=u,final=r.url,status=r.status_code,size=len(r.content),sha256=hashlib.sha256(r.content).hexdigest())
+                  try:
+                      im=Image.open(io.BytesIO(r.content));im.load()
+                      row.update(valid=True,dimensions=im.size,format=im.format)
+                      if r.ok:(out/(str(n)+'.'+im.format.lower())).write_bytes(r.content)
+                  except Exception:row.update(valid=False)
+              except Exception as e:row=dict(url=u,error=str(e))
+              print(json.dumps(row),flush=True)
+              return row
+          with ThreadPoolExecutor(max_workers=3) as pool:rows=list(pool.map(check,enumerate(urls)))
+          (out/'report.json').write_text(json.dumps(rows,indent=2))
+          print('VALID',sum(r.get('valid',False) and r.get('status')==200 for r in rows))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: image47-2019-evidence
+          path: /tmp/image47/
