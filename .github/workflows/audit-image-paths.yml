@@ -1,0 +1,62 @@
+name: Audit image paths
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/audit-image-paths.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Classify missing references
+        run: |
+          mkdir -p /tmp/image-audit
+          python3 - <<'PY'
+          import sys, json, posixpath
+          from pathlib import Path
+          from urllib.parse import urlsplit, unquote, quote
+          from collections import defaultdict
+          sys.path.insert(0, 'scripts')
+          from verify_assets import refs, local
+          from verify_texts import git
+          files = set(git('ls-files', '-z').decode().split('\0')) - {''}
+          by_name = defaultdict(list)
+          for f in files:
+              by_name[unquote(posixpath.basename(f)).casefold()].append(f)
+          report = {}
+          for page in sorted(files):
+              if not page.endswith('.html'):
+                  continue
+              try:
+                  references = refs(Path(page).read_bytes())
+              except UnicodeDecodeError:
+                  continue
+              for tag, url in references:
+                  dest = local(page, url)
+                  if dest is None or dest in files:
+                      continue
+                  raw = urlsplit(url).path
+                  candidates = sorted(by_name[unquote(posixpath.basename(dest)).casefold()])
+                  exact_encoded = [f for f in candidates if unquote(f) == dest]
+                  key = (tag, url, dest)
+                  item = report.setdefault(key, dict(tag=tag,url=url,destination=dest,encoded_matches=exact_encoded,filename_candidates=candidates,pages=[]))
+                  item['pages'].append(page)
+          rows = list(report.values())
+          Path('/tmp/image-audit/report.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          for r in rows:
+              print(r['tag'], r['url'], 'pages:', len(r['pages']), 'encoded:', r['encoded_matches'], 'candidates:', r['filename_candidates'])
+          print('Distinct reference records:',len(rows))
+          print('Encoded path matches:',sum(bool(r['encoded_matches']) for r in rows))
+          print('Filename candidates only:',sum(bool(r['filename_candidates']) and not r['encoded_matches'] for r in rows))
+          print('No filename candidate:',sum(not r['filename_candidates'] for r in rows))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-path-audit
+          path: /tmp/image-audit/
