@@ -1,0 +1,51 @@
+name: Validate chapter 40 mapping
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/validate-chapter40-map.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ezekiel-order-comparison
+          run-id: 47523871160
+          github-token: ${{ github.token }}
+          path: /tmp/comparison
+      - uses: actions/download-artifact@v4
+        with:
+          name: ezekiel-ordered-catalog
+          run-id: 47523698003
+          github-token: ${{ github.token }}
+          path: /tmp/catalog
+      - run: |
+          mkdir -p /tmp/mapping
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          old=[r for r in json.loads(Path('/tmp/comparison/report.json').read_text()) if r['chapter']=='40']
+          new=next(r['images'] for r in json.loads(Path('/tmp/catalog/catalog.json').read_text()) if 'глава-40/' in r['url'])
+          expected=['40,2 .jpg','40,2_.jpg','40,5_0.jpg','40,5.jpg','40,6.jpg','40,7.jpg','боковая комната.jpg','40,7a _.jpg','40,7b.jpg']
+          assert len(old)==42 and len(new)==41
+          actual=[Path(r['original']['path']).name for r in old[:9]]
+          print('Expected:',expected,'Actual:',actual)
+          assert actual==expected,'Sequence differs from supplied mapping'
+          result=[]
+          for i,r in enumerate(old):
+              j=None if i==4 else i if i<4 else i-1
+              x=dict(setup_order=i+2,path=r['original']['path'],missing=r['original']['missing'],jimdo_order=j+2 if j is not None else None,source=new[j]['src'] if j is not None else None)
+              result.append(x)
+              if x['missing']: print('MISSING',x)
+          Path('/tmp/mapping/report.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
+          print('Mapped',sum(x['source'] is not None for x in result),'Unmapped',sum(x['source'] is None for x in result))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chapter40-validated-mapping
+          path: /tmp/mapping/
