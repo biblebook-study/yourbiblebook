@@ -1,0 +1,51 @@
+name: Recover final homepage slide 02
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/retry-home-slide02.yml']
+permissions:
+  contents: write
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          pip install pillow
+          python3 - <<'PY'
+          import urllib.request,hashlib,base64,io,time
+          from pathlib import Path
+          from PIL import Image
+          path=Path('_s/i/u/pic/0c/45301a117211e492bd8b254019a22d/-/02.jpg')
+          digest='EFCPBZPJV7Z56D7CZ3UGKAYXTQLGV6EU'
+          for stamp in ['20141228004417id_','20141228004417im_','20221007050213id_']:
+              if path.exists(): break
+              for scheme in ['http','https']:
+                  url='https://web.archive.org/web/'+stamp+'/'+scheme+'://i.yourbiblebook.ru/'+str(path)[5:]
+                  try:
+                      with urllib.request.urlopen(url,timeout=40) as r: data=r.read(10000000)
+                      assert base64.b32encode(hashlib.sha1(data).digest()).decode()==digest
+                      with Image.open(io.BytesIO(data)) as im:
+                          assert im.format=='JPEG'
+                          im.load()
+                      path.parent.mkdir(parents=True,exist_ok=True)
+                      path.write_bytes(data)
+                      print('RESTORED',path,len(data))
+                      break
+                  except Exception as e: print('ERROR',url,str(e),flush=True)
+                  time.sleep(5)
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add _s/i/u/pic/
+          if ! git diff --cached --quiet; then
+            git commit -m "Restore original homepage slide 02 with verified digest"
+            git pull --rebase origin study
+            git push origin HEAD:study
+          fi
