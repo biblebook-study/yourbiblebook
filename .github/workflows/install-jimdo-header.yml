@@ -1,0 +1,46 @@
+name: Install author Jimdo header
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/install-jimdo-header.yml'
+permissions:
+  contents: write
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          pip install Pillow
+          python3 - <<'PY'
+          from pathlib import Path
+          from urllib.request import urlopen,Request
+          from PIL import Image
+          import io
+          p=Path('_s/i/u/pic/ef/0c2070590d11e39dcc5d46f3284aaa/-/5_.jpg')
+          if p.exists(): raise SystemExit(0)
+          u='https://image.jimcdn.com/app/cms/image/transf/none/path/s5aa4e6b1462f0579/image/i0963b7736798bdd4/version/1433438110/image.png'
+          with urlopen(Request(u,headers={'User-Agent':'Mozilla/5.0'}),timeout=45) as r: data=r.read(10000000)
+          im=Image.open(io.BytesIO(data)); im.load()
+          print('Original Jimdo header:',im.size,im.format)
+          assert im.width>=1090 and im.width/im.height>10
+          bg=Image.new('RGB',im.size,'white')
+          rgba=im.convert('RGBA'); bg.paste(rgba,mask=rgba.getchannel('A'))
+          p.parent.mkdir(parents=True,exist_ok=True)
+          bg.save(p,'JPEG',quality=98,subsampling=0)
+          print('RESTORED HEADER',p)
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git add -- _s/i/u/
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Restore author Jimdo header at original path'
+            git push origin HEAD:study
+          fi
