@@ -1,0 +1,61 @@
+name: Audit layout image equivalence
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-layout-equivalence.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          name: complete-image-inventory
+          run-id: 47528995861
+          github-token: ${{ github.token }}
+          path: /tmp/inventory
+      - uses: actions/download-artifact@v4
+        with:
+          name: original-image-cdx-report
+          run-id: 47516919104
+          github-token: ${{ github.token }}
+          path: /tmp/cdx
+      - uses: actions/download-artifact@v4
+        with:
+          name: remaining-archive-captures
+          run-id: 47523073988
+          github-token: ${{ github.token }}
+          path: /tmp/retry
+      - run: |
+          python3 - <<'PY'
+          import json,hashlib,base64
+          from pathlib import Path
+          records={}
+          for f in [Path('/tmp/cdx/wayback-images-search.json'),Path('/tmp/retry/report.json')]:
+              for r in json.loads(f.read_text()):
+                  records.setdefault(r['path'],set()).update(c['digest'] for c in r.get('captures',[]) if c.get('digest'))
+          inv=json.loads(Path('/tmp/inventory/report.json').read_text())
+          existing={}
+          for p in Path('_s/i/u').rglob('*'):
+              if p.is_file():
+                  d=base64.b32encode(hashlib.sha1(p.read_bytes()).digest()).decode()
+                  existing.setdefault(d,[]).append(str(p))
+          report=[]
+          for s in inv['missing']:
+              if not s.startswith('_s/i/u/pic/') or Path(s).exists(): continue
+              digests=records.get(s,set())
+              matches=[dict(digest=d,paths=existing[d]) for d in sorted(digests) if d in existing]
+              row=dict(path=s,archive_digests=sorted(digests),exact_matches=matches)
+              report.append(row); print('LAYOUT EVIDENCE',json.dumps(row,ensure_ascii=False))
+          Path('/tmp/layout-equivalence.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: layout-equivalence
+          path: /tmp/layout-equivalence.json
