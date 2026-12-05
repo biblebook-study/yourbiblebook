@@ -1,0 +1,60 @@
+name: Localize original fonts
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/localize-fonts.yml']
+permissions:
+  contents: write
+jobs:
+  localize:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          python3 - <<'PY'
+          import urllib.request,re,hashlib
+          from pathlib import Path
+          root=Path('fonts-local');root.mkdir(exist_ok=True)
+          ua='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+          def get(url):
+              with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':ua}),timeout=40) as r: return r.read()
+          for family,slug in [('Oranienbaum','oranienbaum'),('PT+Sans','ptsans')]:
+              css=get('https://fonts.googleapis.com/css?family='+family+'&subset=latin,cyrillic').decode()
+              urls=set(re.findall(r'url\((https://fonts\.gstatic\.com/[^)]+)\)',css))
+              assert urls and 'cyrillic' in css.lower()
+              for url in urls:
+                  data=get(url)
+                  assert data[:4] in (b'wOF2',b'wOFF',b'\x00\x01\x00\x00')
+                  name=hashlib.sha256(data).hexdigest()[:20]+'.'+url.rsplit('.',1)[-1]
+                  (root/name).write_bytes(data)
+                  css=css.replace(url,name)
+              (root/(slug+'.css')).write_text(css)
+              license=get('https://raw.githubusercontent.com/google/fonts/main/ofl/'+slug+'/OFL.txt')
+              assert b'SIL OPEN FONT LICENSE' in license
+              (root/(slug+'-OFL.txt')).write_bytes(license)
+              print('LOCAL FONT',family,len(urls))
+          for p in Path('.').rglob('*'):
+              if p.suffix not in ('.html','.css') or root in p.parents: continue
+              try: s=p.read_text()
+              except UnicodeError: continue
+              import os
+              t=s
+              for family,slug in [('Oranienbaum','oranienbaum'),('PT+Sans','ptsans')]:
+                  rel=os.path.relpath(root/(slug+'.css'),p.parent)
+                  t=re.sub(r'https://fonts\.googleapis\.com/css\?family='+re.escape(family)+r'(?:&(?:amp;)?subset=latin,cyrillic)?',rel,t)
+              if t!=s: p.write_text(t)
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Use local original PT Sans and Oranienbaum fonts"
+            git pull --rebase origin study
+            git push origin HEAD:study
+          fi
