@@ -1,0 +1,53 @@
+name: Retry missing archive captures
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/retry-missing-cdx.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  retry:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          name: original-image-cdx-report
+          run-id: 47516919104
+          github-token: ${{ github.token }}
+          path: /tmp/cdx
+      - run: |
+          mkdir -p /tmp/retry
+          python3 - <<'PY'
+          import json,time
+          from pathlib import Path
+          from urllib.parse import urlencode,quote
+          from urllib.request import urlopen,Request
+          records=json.loads(next(Path('/tmp/cdx').rglob('wayback-images-search.json')).read_text())
+          results=[]
+          for r in records:
+              if Path(r['path']).exists() or r.get('captures'): continue
+              original='http://i.yourbiblebook.ru/'+quote(r['path'].removeprefix('_s/i/'),safe='/')
+              q=urlencode({'url':original,'output':'json','filter':'statuscode:200','collapse':'digest','fl':'timestamp,original,mimetype,statuscode,digest'})
+              try:
+                  rows=json.loads(urlopen(Request('https://web.archive.org/cdx/search/cdx?'+q,headers={'User-Agent':'Mozilla/5.0'}),timeout=20).read())
+                  captures=[dict(zip(rows[0],x)) for x in rows[1:]] if rows else []
+                  results.append(dict(path=r['path'],original=original,captures=captures))
+                  print('CAPTURES',len(captures),r['path'],flush=True)
+              except Exception as e:
+                  results.append(dict(path=r['path'],original=original,error=str(e)))
+                  print('UNAVAILABLE',r['path'],e,flush=True)
+              Path('/tmp/retry/report.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
+              time.sleep(4)
+          print('Paths with captures:',sum(bool(r.get('captures')) for r in results))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: remaining-archive-captures
+          path: /tmp/retry/
