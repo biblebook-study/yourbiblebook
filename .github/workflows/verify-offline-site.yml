@@ -68,3 +68,5 @@ jobs:
         with:
           name: offline-browser-report
           path: /tmp/offline-report/
+
+# Final browser audit after disabling external hyperlinks and restoring chapter 45 background.
