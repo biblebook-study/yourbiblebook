@@ -1,4 +1,5 @@
 name: Verify offline site
+# Repeat after removal of 306 broken legacy script references
 on:
   workflow_dispatch:
   push:
