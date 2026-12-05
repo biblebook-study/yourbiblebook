@@ -1,0 +1,69 @@
+name: Install exact-context Ezekiel images
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/install-final-context.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: final-illustration-context
+          run-id: 47529308054
+          github-token: ${{ github.token }}
+          path: /tmp/context
+      - run: |
+          pip install Pillow
+          python3 - <<'PY'
+          import json,io,hashlib,urllib.request,re
+          from pathlib import Path
+          from PIL import Image
+          expected={'46,20.jpg':'id289743e77d4feac','46,21.jpg':'ie4b584c288a12168','46,22.jpg':'ic52521d4ffdd6ae0','47,2.jpg':'ic3bb61d0e4cd4bd3'}
+          rows=json.loads(Path('/tmp/context/report.json').read_text())
+          report=[]
+          for r in rows:
+              p=Path(r['path'])
+              if p.name not in expected or p.exists(): continue
+              assert str(p).startswith('_s/i/u/') and '..' not in p.parts
+              c=r['candidates'][0]
+              assert c['score']==1 and r['candidates'][1]['score']<.9
+              u=c['source']
+              assert u.startswith('https://image.jimcdn.com/') and '/image/'+expected[p.name]+'/' in u
+              full=re.sub(r'/transf/[^/]+/','/transf/none/',u)
+              for source in dict.fromkeys([full,u]):
+                  try:
+                      with urllib.request.urlopen(urllib.request.Request(source,headers={'User-Agent':'Mozilla/5.0'}),timeout=30) as f: data=f.read()
+                      im=Image.open(io.BytesIO(data)); assert im.format=='JPEG'; im.verify()
+                      p.parent.mkdir(parents=True,exist_ok=True)
+                      with p.open('xb') as f: f.write(data)
+                      report.append(dict(path=str(p),source=source,sha256=hashlib.sha256(data).hexdigest(),context_score=1))
+                      print('RESTORED',p)
+                      break
+                  except Exception as e: print('Unavailable',source,e)
+          Path('/tmp/final-context-restoration.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('Restored',len(report))
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add _s/i/u/
+          if ! git diff --cached --quiet; then
+            git commit -m "Restore four exact-context Jimdo illustrations"
+            git pull --rebase origin study
+            git push origin HEAD:study
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: final-context-restoration
+          path: /tmp/final-context-restoration.json
