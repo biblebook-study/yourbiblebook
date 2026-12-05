@@ -1,0 +1,51 @@
+name: Audit historical Jimdo
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-historical-jimdo.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          pip install requests beautifulsoup4
+          python3 - <<'PY'
+          import requests,json,concurrent.futures,re
+          from bs4 import BeautifulSoup
+          from urllib.parse import quote,unquote
+          from pathlib import Path
+          base='https://yourbiblebook.jimdofree.com'
+          root='/книга-иезекииля/храм-иезекииля-глава-'
+          out=Path('/tmp/historical-jimdo');out.mkdir()
+          queries=[host+root+str(n)+'/' for host in ['yourbiblebook.jimdofree.com','yourbiblebook.jimdo.com'] for n in [40,47]]
+          def audit(q):
+              result={'query':q,'captures':[]}
+              try:
+                  r=requests.get('https://web.archive.org/cdx/search/cdx',params={'url':q,'output':'json','filter':'statuscode:200','collapse':'digest','fl':'timestamp,original,digest'},timeout=45);r.raise_for_status()
+                  records=r.json()
+                  for ts,url,digest in records[1:]:
+                      item={'timestamp':ts,'url':url,'digest':digest}
+                      try:
+                          p=requests.get('https://web.archive.org/web/'+ts+'id_/'+url,timeout=35);p.raise_for_status()
+                          s=BeautifulSoup(p.text,'html.parser')
+                          item['images']=[dict(i.attrs) for i in s.find_all('img')]
+                          item['image_ids']=sorted(set(re.findall(r'/image/(i[0-9a-f]+)/',p.text)))
+                          (out/(str(queries.index(q))+'-'+ts+'.html')).write_text(p.text)
+                      except Exception as e:item['error']=str(e)
+                      result['captures'].append(item)
+              except Exception as e:result['error']=str(e)
+              return result
+          with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:rows=list(pool.map(audit,queries))
+          for r in rows:
+              print('QUERY',r['query'],'CAPTURES',len(r['captures']),'ERROR',r.get('error'))
+              for c in r['captures']:print('CAPTURE',c['timestamp'],'IMAGES',len(c.get('images',[])),'IDS',c.get('image_ids',[]),'ERROR',c.get('error'))
+          (out/'report.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: historical-jimdo-catalog
+          path: /tmp/historical-jimdo/
