@@ -1,0 +1,75 @@
+name: Restore unique chapter matches
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/restore-unique-context.yml'
+permissions:
+  contents: write
+  actions: read
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: cross-checked-image-evidence
+          run-id: 47518803696
+          github-token: ${{ github.token }}
+          path: /tmp/evidence
+      - run: |
+          pip install Pillow
+          python3 - <<'PY'
+          import json,re,io,collections
+          from pathlib import Path
+          from urllib.parse import unquote,urlsplit
+          from urllib.request import urlopen,Request
+          from PIL import Image
+          records=json.loads(Path('/tmp/evidence/report.json').read_text())['results']
+          def ident(u):
+              m=re.search(r'/image/(i[0-9a-f]+)/',u)
+              return m[1] if m else ''
+          counts=collections.Counter(ident(r['full_top']['url']) for r in records)
+          restored=[]
+          for r in records:
+              p=Path(r['path']); t=r['full_top']; u=t['url']
+              if p.exists() or not str(p).startswith('_s/i/u/') or '..' in p.parts: continue
+              if not r['previous_candidate_agreement'] or t['score']<.55 or counts[ident(u)]!=1: continue
+              ch=re.search(r'глава-(\d+)',unquote(t['source_page']))
+              n=re.match(r'(\d+)[,_]',p.name)
+              if not ch or not n or ch[1]!=n[1]: continue
+              strong=False
+              for old in r['previous_records']:
+                  if ident(old['image'])!=ident(u): continue
+                  c=old['candidates']
+                  if c and c[0]['destination']==str(p) and c[0]['score']>=.90 and (len(c)==1 or c[0]['score']-c[1]['score']>=.05): strong=True
+              if not strong or urlsplit(u).hostname!='image.jimcdn.com': continue
+              try:
+                  with urlopen(Request(u,headers={'User-Agent':'Mozilla/5.0'}),timeout=30) as resp: data=resp.read(20000000)
+                  im=Image.open(io.BytesIO(data)); fmt=im.format; im.verify()
+                  if fmt!={'.jpg':'JPEG','.jpeg':'JPEG','.png':'PNG'}.get(p.suffix.lower()): continue
+                  p.parent.mkdir(parents=True,exist_ok=True); p.write_bytes(data)
+                  restored.append(dict(path=str(p),source=u,score=t['score']))
+                  print('RESTORED',p)
+              except Exception as e: print('ERROR',p,e)
+          Path('/tmp/restored.json').write_text(json.dumps(restored,ensure_ascii=False,indent=2))
+          print('Additional restored:',len(restored))
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git add -- _s/i/u/
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Restore unique chapter-consistent Jimdo illustrations'
+            git push origin HEAD:study
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unique-chapter-restoration
+          path: /tmp/restored.json
