@@ -53,7 +53,7 @@ jobs:
           for r in full:
               top=r['candidates']
               if not top: continue
-              records=[x for p in previous for x in walk(p['data']) if r['path'] in x.values()]
+              records=[x for p in previous for x in walk(p['data']) if 'image' in x and any(y.get('destination')==r['path'] for y in x.get('candidates',[]))]
               ids={ident(u) for x in records for u in re.findall(r'https?://[^\s"<>]+',json.dumps(x))}-{None}
               agreement=ident(top[0]['url']) in ids
               results.append(dict(path=r['path'],full_top=top[0],previous_candidate_agreement=agreement,previous_records=records))
