@@ -1,0 +1,37 @@
+name: Audit legacy footnote destinations
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-local-footnote-targets.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip install beautifulsoup4
+          python3 - <<'PY'
+          from pathlib import Path
+          from bs4 import BeautifulSoup
+          from urllib.parse import urlsplit,unquote
+          import re,json
+          rows=[]
+          for p in sorted(Path('.').glob('*.html')):
+              s=BeautifulSoup(p.read_text(),'html.parser')
+              for a in s.select('a[href]'):
+                  h=a['href']
+                  if not h.lower().startswith('file:'): continue
+                  frag=unquote(urlsplit(h).fragment)
+                  if not re.fullmatch(r'_?ftn(?:ref)?\d+',frag,re.I): continue
+                  targets=[e for e in s.find_all(True) if e.get('id')==frag or e.get('name')==frag]
+                  rows.append(dict(page=p.name,fragment=frag,text=a.get_text(strip=True),source_anchor=a.get('name'),targets=len(targets),target_text=[e.get_text(strip=True)[:80] for e in targets]))
+          print('LEGACY',len(rows),'UNIQUE LOCAL TARGET',sum(r['targets']==1 for r in rows),'MISSING',sum(r['targets']==0 for r in rows),'AMBIGUOUS',sum(r['targets']>1 for r in rows))
+          Path('/tmp/legacy-footnotes.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: legacy-footnote-targets
+          path: /tmp/legacy-footnotes.json
