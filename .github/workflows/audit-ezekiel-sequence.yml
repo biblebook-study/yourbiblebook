@@ -1,0 +1,57 @@
+name: Audit Ezekiel sequence evidence
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-ezekiel-sequence.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ezekiel-order-comparison
+          run-id: 47524363877
+          github-token: ${{ github.token }}
+          path: /tmp/comparison
+      - uses: actions/download-artifact@v4
+        with:
+          name: ezekiel-ordered-catalog
+          run-id: 47523698003
+          github-token: ${{ github.token }}
+          path: /tmp/catalog
+      - run: |
+          mkdir -p /tmp/evidence
+          python3 - <<'PY'
+          import json,re
+          from pathlib import Path
+          from difflib import SequenceMatcher
+          rows=json.loads(Path('/tmp/comparison/report.json').read_text())
+          catalog=json.loads(Path('/tmp/catalog/catalog.json').read_text())
+          result=[]
+          for r in rows:
+              n=str(r['chapter'])
+              if not r['equal_counts'] or not r['original']['missing']: continue
+              section=next((s for s in catalog if ('глава-'+n+'/' in s['url'] if n!='appendix' else 'приложение' in s['url'])),None)
+              if not section: continue
+              im=next((i for i in section['images'] if i['order']==r['order']),None)
+              if not im: continue
+              scores=[]
+              for a,b in [('before','preceding'),('after','following')]:
+                  x=r['original'].get(a,'')
+                  y=im.get(b,'')
+                  if isinstance(y,list): y=' '.join(map(str,y))
+                  scores.append(SequenceMatcher(None,x,y,autojunk=False).ratio() if x and y else None)
+              item=dict(chapter=n,path=r['original']['path'],order=r['order'],source=im['src'],context_scores=scores,caption=im.get('caption'),previous_candidates=r['candidates'])
+              result.append(item)
+              print('SEQUENCE',json.dumps(item,ensure_ascii=False))
+          Path('/tmp/evidence/report.json').write_text(json.dumps(result,ensure_ascii=False,indent=2))
+          print('Sequence candidates:',len(result))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ezekiel-sequence-evidence
+          path: /tmp/evidence/
