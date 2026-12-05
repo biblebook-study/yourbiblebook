@@ -1,0 +1,37 @@
+name: Remove missing legacy includer
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/remove-missing-includer.yml']
+permissions:
+  contents: write
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          count=0
+          for p in Path('.').glob('*.html'):
+              s=p.read_bytes()
+              t,n=re.subn(rb'<script type="text/javascript" src="_s/ba9eee319a1bcda533de62866f16255d3c3974bd/build/js/includer\.min\.js%3Frev=ba9eee319a1bcda533de62866f16255d3c3974bd"></script>',b'',s)
+              if n: p.write_bytes(t)
+              count+=n
+          assert count==306,count
+          print('REMOVED',count)
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add -- '*.html'
+          git commit -m "Remove missing Setup includer script references"
+          git pull --rebase --autostash origin study
+          git push origin HEAD:study
