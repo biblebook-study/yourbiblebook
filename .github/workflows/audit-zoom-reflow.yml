@@ -1,0 +1,57 @@
+name: Audit zoom and text reflow
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-zoom-reflow.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - run: |
+          pip install playwright
+          playwright install --with-deps chromium
+          mkdir -p /tmp/zoom
+          python3 - <<'PY'
+          import http.server,threading,json
+          from pathlib import Path
+          from urllib.parse import unquote,urlsplit,quote
+          from playwright.sync_api import sync_playwright
+          root=Path.cwd()
+          class Handler(http.server.SimpleHTTPRequestHandler):
+              def translate_path(self,p): return str(root/unquote(urlsplit(p).path).removeprefix('/yourbiblebook/').lstrip('/'))
+              def log_message(self,*a): pass
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',8765),Handler)
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          base='http://127.0.0.1:8765/yourbiblebook/'
+          rows=[]
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch()
+              page=browser.new_page(viewport={'width':1280,'height':900})
+              page.route('**/*',lambda r:r.continue_() if r.request.url.startswith(base) else r.abort())
+              for f in sorted(root.glob('*.html')):
+                  try: f.read_text()
+                  except UnicodeError: continue
+                  row={'page':f.name}
+                  for width in [1280,640]:
+                      page.set_viewport_size({'width':width,'height':900 if width==1280 else 450})
+                      page.goto(base+quote(f.name))
+                      row[str(width)]=page.evaluate("""()=>({viewport:innerWidth,documentWidth:document.documentElement.scrollWidth,clipped:[...document.querySelectorAll('p,li,h1,h2,h3,td')].filter(e=>{let s=getComputedStyle(e);return e.getBoundingClientRect().width>0&&((['hidden','clip'].includes(s.overflowX)&&e.scrollWidth>e.clientWidth+2)||(['hidden','clip'].includes(s.overflowY)&&e.scrollHeight>e.clientHeight+2))}).map(e=>({tag:e.tagName,text:e.innerText.slice(0,100)}))})""")
+                      if f.name in ['index.html','002.html','khram-iezekiilya-40.html','video.html']:
+                          page.screenshot(path='/tmp/zoom/'+f.stem+'-'+str(width)+'.png')
+                  rows.append(row)
+              browser.close()
+          Path('/tmp/zoom/report.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          print('PAGES',len(rows))
+          for w in ['1280','640']:
+              print('WIDTH',w,'OVERFLOW',sum(r[w]['documentWidth']>r[w]['viewport'] for r in rows),'CLIPPED PAGES',sum(bool(r[w]['clipped']) for r in rows))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zoom-reflow-report
+          path: /tmp/zoom/
