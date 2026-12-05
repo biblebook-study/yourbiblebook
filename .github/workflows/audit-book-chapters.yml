@@ -1,0 +1,55 @@
+name: Audit book chapters
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/audit-book-chapters.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch candidate chapters without modifying site
+        run: |
+          mkdir -p /tmp/book-review
+          python3 - <<'PY'
+          from urllib.request import urlopen, Request
+          from urllib.parse import quote
+          from pathlib import Path
+          from html.parser import HTMLParser
+          import re
+          root = Path('/tmp/book-review')
+          class Body(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.parts = []
+              def handle_data(self, data):
+                  if data.strip():
+                      self.parts.append(data.strip())
+          for name, slug in [
+              ('11', 'глава-11-сон-навуходоносора'),
+              ('13', 'глава-13-рождение-младенца'),
+              ('16-2', 'глава-16-часть-2-восстановление-последней-седмины')]:
+              url = 'https://yourbiblebook.jimdofree.com/' + quote('день-господень/' + slug + '/')
+              try:
+                  with urlopen(Request(url, headers={'User-Agent':'Mozilla/5.0'}), timeout=60) as response:
+                      raw = response.read()
+                  (root / (name + '.html')).write_bytes(raw)
+                  p = Body()
+                  p.feed(raw.decode('utf-8'))
+                  (root / (name + '.txt')).write_text('\n'.join(p.parts))
+                  print(name, len(raw), 'bytes', len(p.parts), 'text segments', url)
+              except Exception as exc:
+                  print('::warning::', name, str(exc))
+          print('Existing chapter files:')
+          for p in sorted(Path('.').glob('den-gospoden*.html')):
+              print(p)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-book-chapters
+          path: /tmp/book-review/
+          if-no-files-found: error
