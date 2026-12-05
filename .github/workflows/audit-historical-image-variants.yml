@@ -1,0 +1,45 @@
+name: Audit historical image URL variants
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-historical-image-variants.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          name: complete-image-inventory
+          run-id: 47531491580
+          github-token: ${{ github.token }}
+          path: /tmp/inventory
+      - run: |
+          pip install beautifulsoup4
+          python3 - <<'PY'
+          import json,re
+          from pathlib import Path
+          from urllib.parse import unquote
+          from bs4 import BeautifulSoup
+          inv=json.loads(Path('/tmp/inventory/report.json').read_text())
+          missing=[s for s in inv['missing'] if s.startswith('_s/i/u/')]
+          for s in missing:
+              token=s.split('/')[-3]
+              found=[]
+              for p in Path('.').rglob('*.html'):
+                  try: raw=unquote(p.read_text(encoding='utf-8'))
+                  except UnicodeDecodeError: continue
+                  if token not in raw: continue
+                  soup=BeautifulSoup(raw,'html.parser')
+                  for t in soup.find_all(True):
+                      if any(token in str(v) for v in t.attrs.values()):
+                          found.append(dict(page=str(p),tag=t.name,attributes=t.attrs,parent=str(t.parent)[:700]))
+                  if len(found)>5: break
+              print('VARIANT',json.dumps(dict(path=s,evidence=found[:5]),ensure_ascii=False))
+          PY
