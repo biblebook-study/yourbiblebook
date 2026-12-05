@@ -1,0 +1,42 @@
+name: Audit external hyperlinks
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-external-hyperlinks.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from html.parser import HTMLParser
+          from urllib.parse import urlsplit
+          import collections,json
+          rows=[]
+          class Parser(HTMLParser):
+              def handle_starttag(self,tag,attrs):
+                  if tag!='a': return
+                  a=dict(attrs);u=a.get('href') or ''
+                  h=urlsplit(u).hostname
+                  if h and h!='biblebook-study.github.io':
+                      rows.append(dict(page=str(f),url=u,line=self.getpos()[0],tag=self.get_starttag_text()))
+          for f in Path('.').rglob('*.html'):
+              try: s=f.read_text()
+              except UnicodeError: continue
+              Parser().feed(s)
+          print('TOTAL',len(rows),'UNIQUE',len(set(r['url'] for r in rows)))
+          print('HOSTS',collections.Counter(urlsplit(r['url']).hostname for r in rows))
+          for r in rows: print('LINK',json.dumps(r,ensure_ascii=False))
+          Path('/tmp/external-links.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: external-hyperlink-inventory
+          path: /tmp/external-links.json
