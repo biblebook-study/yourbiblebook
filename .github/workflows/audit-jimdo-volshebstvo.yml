@@ -1,0 +1,47 @@
+name: Audit Jimdo Volshebstvo
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-jimdo-volshebstvo.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          pip install requests beautifulsoup4
+          python3 - <<'PY'
+          import requests,json,re
+          from bs4 import BeautifulSoup
+          from pathlib import Path
+          out=Path('/tmp/volshebstvo');out.mkdir()
+          rows=[]
+          def inspect(url,label):
+              try:
+                  r=requests.get(url,timeout=45);r.raise_for_status()
+                  (out/(label+'.html')).write_text(r.text)
+                  s=BeautifulSoup(r.text,'html.parser')
+                  images=[dict(i.attrs) for i in s.find_all('img')]
+                  refs=sorted(set(re.findall(r'https?[^"\s<>]+(?:jpg|jpeg|png|webp)(?:\?[^"\s<>]*)?',r.text,re.I)))
+                  row=dict(label=label,url=url,images=images,references=refs)
+                  print(json.dumps(row,ensure_ascii=False))
+                  rows.append(row)
+              except Exception as e:rows.append(dict(label=label,error=str(e)));print(label,str(e))
+          path='/статьи/волшебство/'
+          inspect('https://yourbiblebook.jimdofree.com'+path,'current')
+          for host in ['yourbiblebook.jimdofree.com','yourbiblebook.jimdo.com']:
+              try:
+                  r=requests.get('https://web.archive.org/cdx/search/cdx',params=dict(url=host+path,output='json',filter='statuscode:200',collapse='digest',fl='timestamp,original'),timeout=45);r.raise_for_status()
+                  records=r.json()[1:]
+                  print('CAPTURES',host,len(records))
+                  for ts,url in records:inspect('https://web.archive.org/web/'+ts+'id_/'+url,host+'-'+ts)
+              except Exception as e:print('CDX ERROR',host,str(e));rows.append(dict(host=host,error=str(e)))
+          (out/'report.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: jimdo-volshebstvo-evidence
+          path: /tmp/volshebstvo/
