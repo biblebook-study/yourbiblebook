@@ -1,0 +1,38 @@
+name: Verify complete homepage slideshow cycle
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/verify-slider-cycle.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - run: |
+          pip install playwright
+          python3 -m playwright install --with-deps chromium
+          mkdir -p /tmp/site /tmp/slides
+          ln -s "$PWD" /tmp/site/yourbiblebook
+          python3 -m http.server 8765 --directory /tmp/site >/tmp/server.log 2>&1 &
+          python3 - <<'PY'
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              browser=p.chromium.launch()
+              page=browser.new_page(viewport={'width':1440,'height':1000})
+              page.route('**/*',lambda r:r.continue_() if r.request.url.startswith('http://127.0.0.1:8765/') else r.abort())
+              page.clock.install()
+              page.goto('http://127.0.0.1:8765/yourbiblebook/index.html')
+              for i,name in enumerate(['001.jpg','05.jpg','03.jpg','06.jpg','02.jpg','01.jpg','04.jpg','001.jpg']):
+                  slide=page.locator('#slider-box > li.local-active img')
+                  assert slide.count()==1
+                  assert slide.get_attribute('src').endswith('/'+name)
+                  print('SLIDE',i+1,name,'loaded',slide.evaluate('(i)=>i.complete && i.naturalWidth>0'))
+                  page.clock.run_for(3000)
+              print('FULL CYCLE VERIFIED')
+              browser.close()
+          PY
