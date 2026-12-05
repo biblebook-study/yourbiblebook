@@ -1,0 +1,51 @@
+name: Audit historical layout
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/audit-historical-layout.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p /tmp/historical-layout
+          python3 - <<'PY'
+          from urllib.request import urlopen,Request
+          from html.parser import HTMLParser
+          from urllib.parse import urljoin
+          from pathlib import Path
+          import json,re
+          url='https://web.archive.org/web/20221007050213/http://yourbiblebook.ru/'
+          root=Path('/tmp/historical-layout')
+          class Parser(HTMLParser):
+              def __init__(self): super().__init__(); self.resources=[]
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  for k in ('src','href','background','data-src'):
+                      if a.get(k) and tag in ('img','link','script','body','div'):
+                          self.resources.append(dict(tag=tag,attribute=k,value=a[k],attributes=a))
+          try:
+              with urlopen(Request(url,headers={'User-Agent':'Mozilla/5.0'}),timeout=60) as r:
+                  raw=r.read(); final=r.geturl()
+              (root/'homepage.html').write_bytes(raw)
+              text=raw.decode('utf-8','replace')
+              p=Parser(); p.feed(text)
+              css=re.findall(r"""url\(\s*['"]?([^'")]+)['"]?\s*\)""",text,re.I)
+              report=dict(requested=url,final=final,resources=p.resources,css_urls=css)
+              for item in p.resources: print('RESOURCE',item['tag'],item['value'])
+              for v in css: print('CSS',v)
+              print('Original image host mentions:',text.count('i.yourbiblebook.ru'))
+              (root/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          except Exception as e:
+              (root/'error.txt').write_text(str(e)); raise
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: historical-layout-inventory
+          path: /tmp/historical-layout/
