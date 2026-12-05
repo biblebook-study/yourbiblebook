@@ -1,0 +1,62 @@
+name: Test browser footnote navigation
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/test-footnote-navigation.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - run: |
+          pip install playwright
+          playwright install --with-deps chromium
+          python3 - <<'PY'
+          import http.server,threading,re,json
+          from pathlib import Path
+          from urllib.parse import urlsplit,unquote,quote
+          from playwright.sync_api import sync_playwright
+          root=Path.cwd()
+          class Handler(http.server.SimpleHTTPRequestHandler):
+              def translate_path(self,p): return str(root/unquote(urlsplit(p).path).removeprefix('/yourbiblebook/').lstrip('/'))
+              def log_message(self,*a): pass
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',8765),Handler)
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          base='http://127.0.0.1:8765/yourbiblebook/'
+          rows=[]
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch()
+              page=browser.new_page()
+              page.route('**/*',lambda r:r.continue_() if r.request.url.startswith(base) else r.abort())
+              for f in sorted(root.glob('*.html')):
+                  try: s=f.read_text()
+                  except UnicodeError: continue
+                  if not re.search(r'href=["\x27][^"\x27]*#(?:_?ftn|footnote|_?edn)',s,re.I): continue
+                  page.goto(base+quote(f.name))
+                  links=page.locator('a[href]')
+                  candidates=links.evaluate_all("""els=>els.map((e,i)=>({i,href:e.getAttribute('href')})).filter(x=>/#.*(?:ftn|footnote|edn)/i.test(x.href))""")
+                  for c in candidates:
+                      page.goto(base+quote(f.name))
+                      try:
+                          link=page.locator('a[href]').nth(c['i'])
+                          fragment=unquote(urlsplit(c['href']).fragment)
+                          link.click(timeout=3000)
+                          actual=unquote(urlsplit(page.url).fragment)
+                          target=page.evaluate("(f)=>!!(document.getElementById(f)||document.getElementsByName(f).length)",fragment)
+                          rows.append(dict(page=f.name,href=c['href'],ok=actual==fragment and target))
+                      except Exception as e: rows.append(dict(page=f.name,href=c['href'],ok=False,error=str(e)))
+              browser.close()
+          Path('/tmp/footnote-browser.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          print('TESTED',len(rows),'FAILED',sum(not r['ok'] for r in rows))
+          assert len(rows)==298 and all(r['ok'] for r in rows)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: footnote-browser-results
+          path: /tmp/footnote-browser.json
