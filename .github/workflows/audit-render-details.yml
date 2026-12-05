@@ -1,0 +1,40 @@
+name: Audit remaining rendering defects
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-render-details.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          name: all-page-rendering-audit
+          run-id: 47531165779
+          github-token: ${{ github.token }}
+          path: /tmp/render
+      - run: |
+          pip install beautifulsoup4
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from bs4 import BeautifulSoup
+          from urllib.parse import unquote
+          rows=json.loads(Path('/tmp/render/report.json').read_text())
+          for r in rows:
+              if r.get('broken_images') or r.get('external'):
+                  print('DETAIL',json.dumps({k:r.get(k) for k in ['page','broken_images','external']},ensure_ascii=False))
+          soup=BeautifulSoup(Path('index.html').read_text(),'html.parser')
+          for a in soup.find_all('a',href=True):
+              for im in a.find_all('img'):
+                  src=unquote(im.get('src',''))
+                  if src and not Path(src).exists():
+                      print('MENU',json.dumps(dict(src=src,href=a['href'],alt=im.get('alt'),title=im.get('title'),text=a.get_text(' ',strip=True)),ensure_ascii=False))
+          PY
