@@ -1,0 +1,39 @@
+name: Remove external Setup fallbacks
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/remove-external-fallbacks.yml']
+permissions:
+  contents: write
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          count=0
+          for p in Path('.').rglob('*.css'):
+              s=p.read_text()
+              t,n=re.subn(r"""url\(\s*(['"]?)http://i\.yourbiblebook\.ru/layouts/[a-f0-9/]+\.png\1\s*\)""",'none',s)
+              count+=n
+              t,m=re.subn(r"""behavior\s*:\s*url\(\s*(['"]?)http://yourbiblebook\.ru/_s/js/PIE\.htc\1\s*\)\s*;?""",'',t,flags=re.I)
+              if t!=s:
+                  p.write_text(t)
+                  print('CLEANED',p,n,m)
+          assert count==8,count
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add '*.css'
+          git commit -m "Remove obsolete external Setup fallback backgrounds and PIE behavior"
+          git pull --rebase origin study
+          git push origin HEAD:study
