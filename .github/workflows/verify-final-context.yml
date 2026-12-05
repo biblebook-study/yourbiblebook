@@ -1,0 +1,64 @@
+name: Verify final illustration text context
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/verify-final-context.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          name: full-jimdo-catalog
+          run-id: 47518002739
+          github-token: ${{ github.token }}
+          path: /tmp/jimdo
+      - run: |
+          pip install beautifulsoup4
+          mkdir -p /tmp/context
+          python3 - <<'PY'
+          from bs4 import BeautifulSoup, NavigableString, Tag
+          from pathlib import Path
+          import json,re,difflib
+          from urllib.parse import unquote
+          def scan(raw,jimdo):
+              soup=BeautifulSoup(raw,'html.parser')
+              for t in soup.select('script,style,noscript,template,#ads,.block-type-counters,.block-type-siteinfo'): t.decompose()
+              words=[]; imgs=[]
+              for t in soup.descendants:
+                  if isinstance(t,NavigableString):
+                      words.extend(re.findall(r'[а-яё0-9]+',str(t).lower()))
+                  elif isinstance(t,Tag) and t.name=='img':
+                      u=t.get('src','')
+                      if (jimdo and 'image.jimcdn.com' in u and 'i0963b7736798bdd4' not in u) or (not jimdo and '_s/i/u/' in u and '5_.jpg' not in u):
+                          imgs.append((unquote(u),len(words)))
+              return [(u,' '.join(words[max(0,i-90):i]),' '.join(words[i:i+90])) for u,i in imgs]
+          report=[]
+          for n,marker in [('46','id289743e77d4feac'),('47','i34259fdc18e3abd4')]:
+              p=Path('khram-iezekiilya-glava-'+n+'.html')
+              a=scan(p.read_text(),False)
+              matches=[f for f in Path('/tmp/jimdo').rglob('*.html') if marker in f.read_text(errors='ignore')]
+              if not matches: print('No catalog HTML',n); continue
+              b=scan(matches[0].read_text(),True)
+              for u,x,y in a:
+                  if Path(u).exists(): continue
+                  scores=[]
+                  for v,c,d in b:
+                      score=sum(difflib.SequenceMatcher(None,s,t,autojunk=False).ratio() for s,t in [(x,c),(y,d)])/2
+                      scores.append(dict(source=v,score=round(score,4),before=c,after=d))
+                  item=dict(path=u,before=x,after=y,candidates=sorted(scores,key=lambda z:-z['score'])[:3])
+                  report.append(item)
+                  print('CONTEXT',json.dumps(item,ensure_ascii=False))
+          Path('/tmp/context/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-illustration-context
+          path: /tmp/context/
