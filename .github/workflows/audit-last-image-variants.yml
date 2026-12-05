@@ -1,0 +1,41 @@
+name: Audit last image variants
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-last-image-variants.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - run: |
+          python3 - <<'PY'
+          import requests,json,concurrent.futures
+          from urllib.parse import quote
+          paths=['u/e2/5db416bcda11e38efd91e7c45aa83f/-/40,6.jpg','u/af/f1aa58be4411e3815032d0c45aa83f/-/47,8-10.jpg','u/d5/6d253af82811e5b15c8180bcc7380a/-/Волшебство.jpg']
+          queries=set()
+          for p in paths:
+              for host,prefix in [('i.yourbiblebook.ru',''),('yourbiblebook.ru','_s/i/'),('www.yourbiblebook.ru','_s/i/')]:
+                  for tail in [p,quote(p,safe='/'),p.rsplit('/',1)[0]+'/*']:
+                      queries.add(host+'/'+prefix+tail)
+          def check(q):
+              row={'query':q}
+              try:
+                  r=requests.get('https://web.archive.org/cdx/search/cdx',params={'url':q,'output':'json','fl':'timestamp,original,statuscode,mimetype,digest,length','collapse':'digest'},timeout=30)
+                  r.raise_for_status()
+                  d=r.json();row['records']=d[1:] if d else []
+              except Exception as e:row['error']=str(e)
+              return row
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:rows=list(pool.map(check,sorted(queries)))
+          for r in rows:print(json.dumps(r,ensure_ascii=False))
+          print('QUERIES',len(rows),'RECORDS',sum(len(r.get('records',[])) for r in rows),'ERRORS',sum('error' in r for r in rows))
+          open('/tmp/last-image-variants.json','w').write(json.dumps(rows,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: last-image-variants
+          path: /tmp/last-image-variants.json
