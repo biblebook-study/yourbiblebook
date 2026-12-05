@@ -1,0 +1,55 @@
+name: Install recovered historical backgrounds
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["Install verified archived images"]
+    types: [completed]
+    branches: [study]
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/install-backgrounds.yml'
+permissions:
+  contents: write
+  actions: read
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: background-image-candidates
+          run-id: 47519266793
+          github-token: ${{ github.token }}
+          path: /tmp/backgrounds
+      - run: |
+          pip install Pillow
+          python3 - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          import json,shutil
+          root=Path('/tmp/backgrounds')
+          n=0
+          for r in json.loads((root/'report.json').read_text()):
+              p=Path(r['path']); src=root/'files'/p
+              if not r.get('archive_candidate') or not src.is_file() or p.exists(): continue
+              if not str(p).startswith('_s/i/u/') or '..' in p.parts: continue
+              im=Image.open(src); im.verify()
+              p.parent.mkdir(parents=True,exist_ok=True); shutil.copyfile(src,p)
+              n+=1; print('RESTORED',p)
+          print('New backgrounds:',n)
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git add -- _s/i/u/
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Restore archived author backgrounds'
+            git pull --rebase origin study
+            git push origin HEAD:study
+          fi
