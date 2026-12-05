@@ -1,0 +1,41 @@
+name: Audit advertising providers
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-ad-providers.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          python3 - <<'PY'
+          import re,subprocess,json
+          from pathlib import Path
+          from collections import defaultdict
+          patterns={'AdSense':r'googlesyndication\.com|adsbygoogle|google_ad_client','Between Digital':r'betweendigital','Metrika':r'mc\.yandex\.|Ya\.Metrika','Analytics':r'google-analytics\.com|googletagmanager\.com|\bga\s*\(','Setup panel':r'setup-bottom-panel','Setup link':r'Конструктор сайтов Setup'}
+          report={}
+          for version in ('original','study'):
+              hits=defaultdict(list); copyright=set()
+              for p in sorted(Path('.').rglob('*.html')):
+                  try:
+                      s=(subprocess.check_output(['git','show','517c12ed0ba0c2b5f6a1922b3d91b0de01e9d5a2:'+str(p)]) if version=='original' else p.read_bytes()).decode('utf-8-sig')
+                  except (UnicodeDecodeError,subprocess.CalledProcessError): continue
+                  for k,v in patterns.items():
+                      if re.search(v,s,re.I): hits[k].append(str(p))
+                  for m in re.finditer(r'©|&copy;|&#169;',s,re.I):
+                      copyright.add(s[max(0,m.start()-120):m.end()+180])
+              print(version, {k:len(hits[k]) for k in patterns})
+              print('Copyright contexts:',len(copyright),sorted(copyright)[:8])
+              report[version]={'providers':dict(hits),'copyright_contexts':sorted(copyright)}
+          Path('/tmp/ad-providers.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ad-provider-page-counts
+          path: /tmp/ad-providers.json
