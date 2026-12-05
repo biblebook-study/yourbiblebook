@@ -1,0 +1,60 @@
+name: Stage Jimdo image candidates
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/stage-jimdo-candidates.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: illustration-context-report
+          run-id: 47516536733
+          github-token: ${{ github.token }}
+          path: /tmp/context
+      - run: |
+          mkdir -p /tmp/jimdo-stage
+          python3 - <<'PY'
+          import json,collections
+          from pathlib import Path
+          from urllib.request import urlopen,Request
+          from urllib.parse import urlsplit
+          records=json.loads(Path('/tmp/context/report.json').read_text())
+          counts=collections.Counter(r['candidates'][0]['destination'] for r in records if r['candidates'])
+          report=[]
+          for r in records:
+              c=r['candidates']
+              if not c: continue
+              d=c[0]['destination']
+              if c[0]['score']<.97 or (len(c)>1 and c[0]['score']-c[1]['score']<.08) or counts[d]!=1 or Path(d).exists(): continue
+              url=r['image']
+              if urlsplit(url).hostname!='image.jimcdn.com' or not d.startswith('_s/i/u/') or '..' in Path(d).parts: continue
+              srcset=r['attributes'].get('srcset','')
+              for part in srcset.split(','):
+                  candidate=part.strip().split()[0] if part.strip() else ''
+                  if '/transf/none/' in candidate and urlsplit(candidate).hostname=='image.jimcdn.com': url=candidate; break
+              try:
+                  with urlopen(Request(url,headers={'User-Agent':'Mozilla/5.0'}),timeout=30) as resp: data=resp.read(20000000)
+                  ext=Path(d).suffix.lower()
+                  valid=(ext=='.png' and data.startswith(b'\x89PNG\r\n\x1a\n')) or (ext in ('.jpg','.jpeg') and data.startswith(b'\xff\xd8\xff'))
+                  if not valid: continue
+                  out=Path('/tmp/jimdo-stage/files')/d
+                  out.parent.mkdir(parents=True,exist_ok=True)
+                  out.write_bytes(data)
+                  report.append(dict(destination=d,source=url,score=c[0]['score'],page=c[0]['page'],size=len(data)))
+                  print('STAGED',d,c[0]['score'],len(data),flush=True)
+              except Exception as e: print('ERROR',d,e,flush=True)
+          Path('/tmp/jimdo-stage/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('Staged candidates:',len(report))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staged-jimdo-candidates
+          path: /tmp/jimdo-stage/
