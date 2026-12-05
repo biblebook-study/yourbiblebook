@@ -1,0 +1,54 @@
+name: Install recovered original images
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/install-recovered-images.yml'
+permissions:
+  contents: write
+  actions: read
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: original-host-candidates
+          run-id: 47516713721
+          github-token: ${{ github.token }}
+          path: /tmp/recovered
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import shutil
+          expected={
+              '_s/i/u/04/d3e6babec911e39145901e4019a22d/-/k12.png':(18203,b'\x89PNG\r\n\x1a\n'),
+              '_s/i/u/0a/d6a10cbcf211e3b19aad21c55aa83f/-/40,19 .jpg':(101247,b'\xff\xd8\xff')
+          }
+          for name,(size,magic) in expected.items():
+              src=Path('/tmp/recovered/files')/name
+              dst=Path(name)
+              data=src.read_bytes()
+              assert len(data)==size and data.startswith(magic),name
+              if dst.exists():
+                  assert dst.read_bytes()==data,name
+                  continue
+              dst.parent.mkdir(parents=True,exist_ok=True)
+              shutil.copyfile(src,dst)
+              print('RESTORED',name)
+          PY
+          git add -- _s/i/u/04/d3e6babec911e39145901e4019a22d _s/i/u/0a/d6a10cbcf211e3b19aad21c55aa83f
+          PYTHONDONTWRITEBYTECODE=1 python3 scripts/verify_texts.py
+          PYTHONDONTWRITEBYTECODE=1 python3 scripts/verify_assets.py
+          git diff --cached --stat
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Restore two original author images from Wayback Machine'
+            git push origin HEAD:study
+          fi
