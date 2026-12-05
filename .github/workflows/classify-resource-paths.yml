@@ -1,0 +1,51 @@
+name: Classify missing resource paths
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/classify-resource-paths.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  classify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: all-resource-paths
+          run-id: 47518352679
+          github-token: ${{ github.token }}
+          path: /tmp/audit
+      - run: |
+          mkdir -p /tmp/classified
+          python3 - <<'PY'
+          import json,collections,subprocess
+          from pathlib import Path
+          from urllib.parse import unquote,quote
+          files=set(subprocess.check_output(['git','ls-files','-z']).decode().split('\0'))
+          aliases=collections.defaultdict(set)
+          for f in files:
+              for v in (f,unquote(f),unquote(f).split('?')[0]):
+                  aliases[v].add(f)
+          missing=json.loads(Path('/tmp/audit/report.json').read_text())['study']['missing']
+          groups=collections.defaultdict(list)
+          for p,refs in sorted(missing.items()):
+              variants={p,unquote(p),p.split('?')[0],unquote(p).split('?')[0]}
+              matches=sorted(set().union(*(aliases.get(v,set()) for v in variants)))
+              if matches: category='existing_alias_candidate'
+              elif p.startswith('_s/i/u/'): category='author_image_path'
+              elif p.startswith('_s/i/layouts/'): category='layout_image'
+              elif p.startswith('_s/i/'): category='other_template_image'
+              else: category='technical_resource'
+              groups[category].append(dict(path=p,references=refs,existing_candidates=matches))
+              print(category,p,matches)
+          for k,v in groups.items(): print('TOTAL',k,len(v))
+          Path('/tmp/classified/report.json').write_text(json.dumps(groups,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: classified-resource-paths
+          path: /tmp/classified/
