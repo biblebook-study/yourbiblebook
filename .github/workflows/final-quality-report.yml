@@ -31,6 +31,7 @@ jobs:
           root=Path.cwd()
           out=Path('/tmp/final-report')
           base='http://127.0.0.1:8765/yourbiblebook/'
+          canonical='https://biblebook-study.github.io/yourbiblebook/'
           pages={}
           class Parser(HTMLParser):
               def __init__(self):
@@ -47,8 +48,8 @@ jobs:
           for p,x in pages.items():
               for href in x.links:
                   count+=1
-                  u=urlsplit(urljoin(base+p,href))
-                  if u.netloc=='biblebook-study.github.io' or u.netloc=='127.0.0.1:8765':
+                  u=urlsplit(urljoin(canonical+p,href))
+                  if u.netloc=='biblebook-study.github.io' and u.path.startswith('/yourbiblebook/'):
                       dest=unquote(u.path).removeprefix('/yourbiblebook/') or 'index.html'
                       if not (root/dest).is_file() or (u.fragment and dest in pages and unquote(u.fragment) not in pages[dest].ids):
                           issues.append([p,href])
@@ -93,6 +94,9 @@ jobs:
           report=dict(pages=len(pages),links=count,link_issues=issues,licenses=licenses,files=len(manifest),browser=results,commit=subprocess.check_output(['git','rev-parse','HEAD']).decode().strip())
           (out/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
           print('PAGES',len(pages),'LINKS',count,'LINK ISSUES',len(issues),'FILES',len(manifest),'LICENSES',licenses)
+          for issue in issues[:20]: print('LINK DIAGNOSTIC',issue)
+          assert len(pages)==307,len(pages)
+          assert not issues,('Navigation has errors',len(issues))
           for key in ['external','failed','errors','broken','error']: print('COUNT',key,sum(len(r.get(key,[])) for r in results))
           print('ZOOM HORIZONTAL OVERFLOW',sum(r.get('zoom200',{}).get('width',0)>1280 for r in results))
           PY
