@@ -1,0 +1,66 @@
+name: Restore mapped chapter 40 illustrations
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/restore-chapter40-mapped.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: chapter40-validated-mapping
+          run-id: 47525018474
+          github-token: ${{ github.token }}
+          path: /tmp/mapping
+      - run: |
+          python3 -m pip install Pillow
+          python3 - <<'PY'
+          import json, io, urllib.request, time
+          from pathlib import Path
+          from PIL import Image
+          report=[]
+          for r in json.loads(Path('/tmp/mapping/report.json').read_text()):
+              p=Path(r['path'])
+              u=r['source']
+              if p.exists() or not u: continue
+              assert str(p).startswith('_s/i/u/') and '..' not in p.parts
+              assert u.startswith('https://image.jimcdn.com/')
+              try:
+                  req=urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0','Referer':'https://yourbiblebook.jimdofree.com/'})
+                  with urllib.request.urlopen(req,timeout=30) as f: data=f.read()
+                  im=Image.open(io.BytesIO(data))
+                  assert im.format=={'.jpg':'JPEG','.jpeg':'JPEG','.png':'PNG'}[p.suffix.lower()]
+                  im.verify()
+                  p.parent.mkdir(parents=True,exist_ok=True)
+                  p.write_bytes(data)
+                  report.append(dict(path=str(p),source=u,bytes=len(data)))
+                  print('RESTORED',p)
+              except Exception as e: print('UNRESOLVED',p,e)
+              time.sleep(2)
+          Path('/tmp/restored-chapter40.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('Restored',len(report))
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add _s/i/u/
+          if ! git diff --cached --quiet; then
+            git commit -m "Restore validated chapter 40 illustration paths"
+            git pull --rebase origin study
+            git push origin HEAD:study
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chapter40-restoration-provenance
+          path: /tmp/restored-chapter40.json
