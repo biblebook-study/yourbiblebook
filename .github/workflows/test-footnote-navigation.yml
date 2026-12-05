@@ -1,4 +1,5 @@
 name: Test browser footnote navigation
+# Recheck navigation after 186 verified Word href repairs
 on:
   workflow_dispatch:
   push:
