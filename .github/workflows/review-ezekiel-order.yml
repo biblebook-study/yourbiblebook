@@ -1,0 +1,47 @@
+name: Review ordered Ezekiel matches
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/review-ezekiel-order.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          name: ezekiel-order-comparison
+          run-id: 47523871160
+          github-token: ${{ github.token }}
+          path: /tmp/comparison
+      - run: |
+          mkdir -p /tmp/review
+          python3 - <<'PY'
+          import json,re
+          from collections import Counter
+          from pathlib import Path
+          rows=json.loads(Path('/tmp/comparison/report.json').read_text())
+          counts=Counter(r['candidates'][0]['source'] for r in rows if r['candidates'])
+          selected=[]; unresolved=[]
+          for r in rows:
+              if not r['original']['missing']: continue
+              c=r['candidates']
+              if c and r['equal_counts'] and c[0]['order']==r['order'] and c[0]['score']>=.90 and (len(c)==1 or c[0]['score']-c[1]['score']>=.08) and counts[c[0]['source']]==1:
+                  selected.append(r)
+                  print('ORDER MATCH',r['original']['path'],c[0]['score'],c[0]['source'])
+              else: unresolved.append(r)
+          for p in Path('.').glob('*.html'):
+              if 'prilozh' in p.name.lower() or 'append' in p.name.lower(): print('APPENDIX CANDIDATE',p)
+          Path('/tmp/review/report.json').write_text(json.dumps(dict(selected=selected,unresolved=unresolved),ensure_ascii=False,indent=2))
+          print('Strong ordered matches:',len(selected),'Unresolved:',len(unresolved))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reviewed-ezekiel-order
+          path: /tmp/review/
