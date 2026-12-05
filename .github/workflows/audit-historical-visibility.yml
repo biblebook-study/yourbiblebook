@@ -1,0 +1,62 @@
+name: Audit historical visibility
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-historical-visibility.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          pip install requests beautifulsoup4
+          mkdir -p /tmp/visibility
+          python3 - <<'PY'
+          import requests,re,json,subprocess
+          from pathlib import Path
+          from urllib.parse import urljoin
+          from concurrent.futures import ThreadPoolExecutor
+          from bs4 import BeautifulSoup
+          sources=['https://web.archive.org/web/20221007050213id_/http://yourbiblebook.ru/','https://web.archive.org/web/20190218082327id_/http://yourbiblebook.ru/chast-pervaya-spasenie','https://web.archive.org/web/20190218085048id_/http://yourbiblebook.ru/chast-tretya-osvyaschenie']
+          pattern=re.compile(r'mainimg|block-type-logo|slider-box|rotator',re.I)
+          def fetch(url):
+              try:
+                  r=requests.get(url,timeout=20)
+                  return r.status_code,r.url,r.text
+              except Exception as e: return 0,url,str(e)
+          rows=[]; assets=set()
+          for url in sources:
+              status,actual,body=fetch(url)
+              soup=BeautifulSoup(body,'html.parser')
+              row={'url':actual,'status':status,'body_class':soup.body.get('class') if soup.body else None,'inline_rules':[x.get_text() for x in soup.select('style,script:not([src])') if pattern.search(x.get_text())]}
+              rows.append(row)
+              base=actual.split('id_/',1)[-1]
+              prefix=actual.split('id_/',1)[0]+'id_/'
+              if status==200:
+                  for e in soup.select('link[rel=stylesheet][href],script[src]'):
+                      u=urljoin(base,e.get('href') or e.get('src'))
+                      if 'yourbiblebook.ru' in u: assets.add(prefix+u)
+          def inspect(url):
+              status,actual,body=fetch(url)
+              matches=[m.group(0) for m in re.finditer(r'[^{};]{0,300}(?:mainimg|block-type-logo|slider-box|rotator)[^{};]{0,300}(?:[{][^}]{0,1500}[}]|;)',body,re.I)]
+              return {'url':actual,'status':status,'matches':matches[:100]}
+          with ThreadPoolExecutor(max_workers=6) as pool: results=list(pool.map(inspect,sorted(assets)))
+          local=[]
+          for p in Path('.').rglob('*'):
+              if p.suffix not in ('.js','.css') or '.git' in p.parts: continue
+              s=p.read_text(errors='replace')
+              if pattern.search(s): local.append({'path':str(p),'matches':[m.group(0) for m in re.finditer(r'.{0,100}(?:mainimg|block-type-logo|slider-box|rotator).{0,160}',s,re.I)][:60]})
+          Path('/tmp/visibility/report.json').write_text(json.dumps({'pages':rows,'assets':results,'local':local},ensure_ascii=False,indent=2))
+          print('ARCHIVE PAGES',[(r['status'],r['url']) for r in rows])
+          print('ARCHIVE ASSETS',len(results),'SUCCESS',sum(r['status']==200 for r in results))
+          for r in results: print('ASSET',json.dumps(r,ensure_ascii=False)[:12000])
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: historical-visibility-evidence
+          path: /tmp/visibility/
