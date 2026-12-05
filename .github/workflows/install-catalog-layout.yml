@@ -34,11 +34,11 @@ jobs:
           report=[]
           for path,(ts,url,mime,digest,length) in records.items():
               if Path(path).exists(): continue
-              for mode,variant in [('id_',url),('id_',url.replace('http://','https://',1)),('id_',url.replace('%2C',',')),('id_',url.replace(',', '%2C')),('im_',url.replace('http://','https://',1))]:
+              for mode,variant in [('id_',url),('id_',url.replace('http://','https://',1)),('id_',url.replace('%2C',',')),('id_',url.replace(',', '%2C')),('im_',url.replace('http://','https://',1)),('im_',url),('',url)]:
                   archive='https://web.archive.org/web/'+ts+mode+'/'+variant
                   try:
                       req=urllib.request.Request(archive,headers={'User-Agent':'Author website preservation audit'})
-                      with urllib.request.urlopen(req,timeout=35) as r: data=r.read(10000000)
+                      with urllib.request.urlopen(req,timeout=60) as r: data=r.read(10000000)
                       actual=base64.b32encode(hashlib.sha1(data).digest()).decode()
                       if actual!=digest: raise ValueError('digest mismatch')
                       with Image.open(io.BytesIO(data)) as im:
@@ -49,7 +49,7 @@ jobs:
                       print('RESTORED',path,len(data),flush=True)
                       break
                   except Exception as e: print('REPLAY ERROR',path,mode,str(e),flush=True)
-                  time.sleep(5)
+                  time.sleep(12)
               time.sleep(3)
           Path('/tmp/recovered-layout/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
           print('RESTORED COUNT',len(report))
