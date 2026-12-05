@@ -1,0 +1,62 @@
+name: Recover homepage navigation images
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/recover-home-navigation.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: original-image-cdx-report
+          run-id: 47516919104
+          github-token: ${{ github.token }}
+          path: /tmp/cdx
+      - run: |
+          python3 - <<'PY'
+          import json,hashlib,base64,time
+          from pathlib import Path
+          from urllib.request import urlopen,Request
+          from urllib.parse import unquote
+          from html.parser import HTMLParser
+          class P(HTMLParser):
+              def __init__(self): super().__init__(); self.paths=set()
+              def handle_starttag(self,t,a):
+                  if t=='img':
+                      s=unquote(dict(a).get('src','')).removeprefix('./')
+                      if s.startswith('_s/i/u/') and not Path(s).exists(): self.paths.add(s)
+          p=P(); p.feed(Path('index.html').read_text(encoding='utf-8-sig'))
+          records=json.loads(next(Path('/tmp/cdx').rglob('wayback-images-search.json')).read_text())
+          for r in records:
+              dest=Path(r['path'])
+              if str(dest) not in p.paths: continue
+              for c in r.get('captures',[])[:3]:
+                  try:
+                      data=urlopen(Request(c['archive'],headers={'User-Agent':'Mozilla/5.0'}),timeout=15).read()
+                      digest=base64.b32encode(hashlib.sha1(data).digest()).decode()
+                      if digest!=c['digest'] or not data.startswith((b'\xff\xd8\xff',b'\x89PNG\r\n\x1a\n',b'GIF8')): continue
+                      dest.parent.mkdir(parents=True,exist_ok=True); dest.write_bytes(data)
+                      print('VERIFIED',dest,c['timestamp'],digest); break
+                  except Exception as e: print('Unavailable',dest,e)
+                  finally: time.sleep(2)
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git add -- _s/i/u/
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Restore verified original homepage images'
+            git pull --rebase origin study
+            git push origin HEAD:study
+          fi
