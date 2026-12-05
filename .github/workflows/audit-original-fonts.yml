@@ -1,0 +1,36 @@
+name: Audit original typography
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-original-fonts.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - run: |
+          pip install fonttools brotli
+          python3 - <<'PY'
+          from pathlib import Path
+          from fontTools.ttLib import TTFont
+          import re,collections
+          refs=collections.Counter()
+          for p in Path('.').rglob('*'):
+              if not p.is_file() or '.git' in p.parts: continue
+              if p.suffix.lower() not in ('.html','.css','.woff','.woff2','.ttf','.otf'): continue
+              data=p.read_bytes()
+              if data[:4] in (b'wOFF',b'wOF2',b'OTTO',b'\x00\x01\x00\x00'):
+                  try:
+                      f=TTFont(p)
+                      print('FONT',p,f['name'].getDebugName(1),f['name'].getDebugName(2),'CYRILLIC',sum(0x400<=c<=0x4ff for c in f.getBestCmap()))
+                  except Exception as e: print('FONT ERROR',p,e)
+              else:
+                  for u in re.findall(r'https?://fonts\.(?:googleapis|gstatic)\.com/[^"\x27\s<>]+',data.decode('utf-8',errors='ignore')):
+                      refs[u]+=1
+          for u,n in refs.items(): print('FONT REFERENCE',n,u)
+          PY
