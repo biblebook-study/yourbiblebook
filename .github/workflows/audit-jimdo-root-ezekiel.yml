@@ -1,0 +1,38 @@
+name: Audit Jimdo Ezekiel index
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-jimdo-root-ezekiel.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          pip install requests beautifulsoup4
+          python3 - <<'PY'
+          import requests,json
+          from bs4 import BeautifulSoup
+          from urllib.parse import urljoin,unquote
+          from pathlib import Path
+          u='https://yourbiblebook.jimdofree.com/книга-иезекииля/'
+          r=requests.get(u,timeout=45);r.raise_for_status()
+          s=BeautifulSoup(r.content,'html.parser')
+          links=[dict(text=a.get_text(' ',strip=True),url=urljoin(r.url,a['href'])) for a in s.find_all('a',href=True)]
+          images=[dict(i.attrs) for i in s.find_all('img')]
+          resources=[dict(t.attrs) for t in s.find_all(['object','embed','iframe','source'])]
+          print('PAGE',r.status_code,'IMAGES',len(images),'LINKS',len(links),'EMBEDS',len(resources))
+          for a in links:
+              if any(x in unquote(a['url']).lower() for x in ['иезекиил','40','47','.pdf','.zip','.doc']):print('LINK',a)
+          for i in images:print('IMAGE',i)
+          for i in resources:print('EMBED',i)
+          out=Path('/tmp/ezekiel-index');out.mkdir()
+          (out/'index.html').write_bytes(r.content)
+          (out/'report.json').write_text(json.dumps(dict(links=links,images=images,resources=resources),ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ezekiel-index-evidence
+          path: /tmp/ezekiel-index/
