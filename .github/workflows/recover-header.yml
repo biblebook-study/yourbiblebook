@@ -1,0 +1,67 @@
+name: Recover author header
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/recover-header.yml'
+permissions:
+  contents: write
+  actions: read
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: full-jimdo-catalog
+          run-id: 47518002739
+          github-token: ${{ github.token }}
+          path: /tmp/catalog
+      - run: |
+          pip install Pillow
+          python3 - <<'PY'
+          import json,io
+          from pathlib import Path
+          from urllib.request import urlopen,Request
+          from urllib.parse import urlsplit
+          from PIL import Image
+          p=Path('_s/i/u/pic/ef/0c2070590d11e39dcc5d46f3284aaa/-/5_.jpg')
+          if p.exists(): raise SystemExit(0)
+          urls=['https://web.archive.org/web/20221007050213im_/http://i.yourbiblebook.ru/u/pic/ef/0c2070590d11e39dcc5d46f3284aaa/-/5_.jpg']
+          for r in json.loads(Path('/tmp/catalog/inventory.json').read_text()):
+              for i in r.get('images',[]):
+                  a=i['attributes']
+                  for u in [a.get('src',''),a.get('data-src','')]:
+                      if 'i0963b7736798bdd4' in u and urlsplit(u).hostname=='image.jimcdn.com' and u not in urls: urls.append(u)
+          for u in urls:
+              try:
+                  with urlopen(Request(u,headers={'User-Agent':'Mozilla/5.0'}),timeout=30) as r: data=r.read(10000000)
+                  im=Image.open(io.BytesIO(data)); im.load()
+                  print('HEADER CANDIDATE',u,im.size,im.format)
+                  if im.width/im.height<5: continue
+                  # Preserve original JPEG only; Jimdo PNG is staged for visual review.
+                  if 'web.archive.org' in u and im.format=='JPEG':
+                      p.parent.mkdir(parents=True,exist_ok=True); p.write_bytes(data); print('RESTORED ARCHIVE HEADER'); break
+                  Path('/tmp/header-candidate.png').write_bytes(data)
+                  break
+              except Exception as e: print('ERROR',u,e)
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git add -- _s/i/u/
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Restore original archived header'
+            git push origin HEAD:study
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: header-candidate
+          path: /tmp/header-candidate.png
+          if-no-files-found: ignore
