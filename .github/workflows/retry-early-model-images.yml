@@ -1,0 +1,48 @@
+name: Retry early model images
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/retry-early-model-images.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: early-model-comparison
+          run-id: 47579863908
+          github-token: ${{ github.token }}
+          path: /tmp/previous
+      - run: |
+          pip install requests pillow
+          python3 - <<'PY'
+          import requests,json,io,hashlib
+          from pathlib import Path
+          from PIL import Image
+          from concurrent.futures import ThreadPoolExecutor
+          out=Path('/tmp/retry');out.mkdir()
+          old=json.loads(Path('/tmp/previous/report.json').read_text())
+          def check(item):
+              n,row=item
+              errors=[]
+              for u in [row['url'].replace('http://','https://',1),'https://web.archive.org/web/2016im_/'+row['url']]:
+                  try:
+                      r=requests.get(u,timeout=25);r.raise_for_status()
+                      im=Image.open(io.BytesIO(r.content));im.load()
+                      size=im.size
+                      im.thumbnail((400,300));im.convert('RGB').save(out/f'{n:03}.jpg')
+                      return dict(original=row['url'],source=r.url,size=size,sha256=hashlib.sha256(r.content).hexdigest(),thumbnail=f'{n:03}.jpg')
+                  except Exception as e:errors.append(str(e))
+              return dict(original=row['url'],errors=errors)
+          with ThreadPoolExecutor(max_workers=4) as pool:rows=list(pool.map(check,enumerate(r for r in old if 'error' in r)))
+          (out/'report.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          print('TOTAL',len(rows),'VALID',sum('size' in r for r in rows))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: retried-model-images
+          path: /tmp/retry/
