@@ -1,0 +1,77 @@
+name: Audit all resource paths
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/audit-all-resource-paths.yml'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          mkdir -p /tmp/resource-audit
+          python3 - <<'PY'
+          from pathlib import Path
+          from html.parser import HTMLParser
+          from urllib.parse import urlsplit,unquote
+          import re,json,posixpath,collections,subprocess
+          from sys import path
+          path.insert(0,'scripts')
+          from verify_texts import BASE
+          files=set(subprocess.check_output(['git','ls-files','-z']).decode().split('\0'))
+          old=set(subprocess.check_output(['git','ls-tree','-r','--name-only','-z',BASE]).decode().split('\0'))
+          def audit(paths,read):
+              missing=collections.defaultdict(list)
+              external=collections.Counter()
+              def inspect(page,kind,url):
+                  url=url.strip()
+                  if not url or url.startswith(('#','data:','javascript:','mailto:','tel:')): return
+                  try: u=urlsplit(url)
+                  except ValueError: return
+                  if u.scheme and u.scheme not in ('http','https'): return
+                  if u.hostname and u.hostname not in ('yourbiblebook.ru','www.yourbiblebook.ru','i.yourbiblebook.ru','biblebook-study.github.io'):
+                      external[u.hostname]+=1; return
+                  p=unquote(u.path)
+                  if u.hostname=='i.yourbiblebook.ru': p='_s/i/'+p.lstrip('/')
+                  elif p.startswith('/yourbiblebook/'): p=p[len('/yourbiblebook/'):]
+                  elif p.startswith('/') or u.hostname: p=p.lstrip('/')
+                  elif p: p=posixpath.join(posixpath.dirname(page),p)
+                  else: p=page
+                  if not p or p.endswith('/'): p+='index.html'
+                  p=posixpath.normpath(p)
+                  if p not in paths: missing[p].append(dict(page=page,kind=kind,url=url))
+              class Parser(HTMLParser):
+                  def __init__(self,page): super().__init__(); self.page=page
+                  def handle_starttag(self,tag,attrs):
+                      a=dict(attrs)
+                      for k in ('src','href','poster','data-src','background'):
+                          if a.get(k) and (k!='href' or tag in ('a','link','area','use')): inspect(self.page,tag+':'+k,a[k])
+                      for part in a.get('srcset','').split(','):
+                          if part.strip(): inspect(self.page,tag+':srcset',part.strip().split()[0])
+              for p in sorted(paths):
+                  if Path(p).suffix.lower() not in ('.html','.css','.htm'): continue
+                  try: raw=read(p).decode('utf-8-sig')
+                  except UnicodeDecodeError: continue
+                  if p.endswith(('.html','.htm')): Parser(p).feed(raw)
+                  for m in re.finditer(r"""url\(\s*['"]?([^'")]+)['"]?\s*\)""",raw,re.I): inspect(p,'css:url',m[1])
+              return dict(missing=missing,external=external)
+          before=audit(old,lambda p:subprocess.check_output(['git','show',BASE+':'+p]))
+          after=audit(files,lambda p:Path(p).read_bytes())
+          for label,r in [('original',before),('study',after)]:
+              m=r['missing']
+              print(label,'unique missing paths:',len(m),'references:',sum(map(len,m.values())))
+              print(label,'missing image extensions:',sum(Path(p).suffix.lower() in ('.jpg','.jpeg','.png','.gif','.webp','.svg','.ico','.bmp','.avif') for p in m))
+              for p,v in sorted(m.items()): print(label,p,len(v))
+          report=dict(original=before,study=after,resolved=sorted(set(before['missing'])-set(after['missing'])),new=sorted(set(after['missing'])-set(before['missing'])),expected_historical_count=152)
+          Path('/tmp/resource-audit/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: all-resource-paths
+          path: /tmp/resource-audit/
