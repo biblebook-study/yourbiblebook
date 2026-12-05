@@ -1,0 +1,45 @@
+name: Audit historical image content
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-historical-image-content.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          git fetch origin '+refs/heads/*:refs/remotes/origin/*' --tags
+          pip install pillow
+          python3 - <<'PY'
+          import subprocess,hashlib,base64,json,io
+          from PIL import Image
+          from pathlib import Path
+          def git(*args):return subprocess.check_output(['git',*args])
+          known={'UPO4C47SLNHE2M57LN7W65HUVJ2SXS5K':'40,6.jpg','3I42H3S6NNFQ2MSVX7XZKYAYSCX5QBYJ':'47,8-10.jpg'}
+          rows=[]; matches=[]; count=0
+          for line in git('-c','core.quotePath=false','rev-list','--objects','--all').decode().splitlines():
+              oid,_,path=line.partition(' ')
+              if git('cat-file','-t',oid).strip()!=b'blob':continue
+              data=git('cat-file','blob',oid);count+=1
+              digest=base64.b32encode(hashlib.sha1(data).digest()).decode()
+              try:
+                  im=Image.open(io.BytesIO(data));im.load()
+                  row=dict(object=oid,path=path,size=len(data),dimensions=im.size,format=im.format,digest=digest)
+                  rows.append(row)
+              except Exception:row=None
+              if digest in known:matches.append(dict(object=oid,path=path,target=known[digest],valid_image=row is not None))
+          print('BLOBS',count,'VALID_IMAGES',len(rows),'DIGEST_MATCHES',len(matches))
+          for m in matches:print(m)
+          print('MAIN',git('rev-parse','origin/main').decode().strip())
+          Path('/tmp/historical-image-content.json').write_text(json.dumps(dict(images=rows,matches=matches),ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: historical-image-content
+          path: /tmp/historical-image-content.json
