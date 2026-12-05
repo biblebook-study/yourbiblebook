@@ -1,0 +1,44 @@
+name: Audit legacy includer and fonts
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-legacy-includer.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re,collections
+          matches=collections.Counter()
+          for p in Path('.').rglob('*'):
+              if p.suffix not in ('.html','.js','.css'): continue
+              try: s=p.read_text()
+              except UnicodeError: continue
+              for m in re.finditer(r'includer\.min\.js',s):
+                  matches[s[max(0,m.start()-160):m.end()+180]]+=1
+              if 'includer' in p.name: print('EXISTING',p)
+          for s,n in matches.items(): print('REFERENCE',n,repr(s))
+          PY
+          pip install playwright
+          python3 -m playwright install --with-deps chromium
+          python3 -m http.server 8765 >/tmp/server.log 2>&1 &
+          python3 - <<'PY'
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              b=p.chromium.launch()
+              page=b.new_page()
+              page.route('**/*',lambda r:r.continue_() if r.request.url.startswith('http://127.0.0.1:8765/') else r.abort())
+              for name in ['index.html','002.html']:
+                  page.goto('http://127.0.0.1:8765/'+name)
+                  for family in ['PT Sans','Oranienbaum']:
+                      print('FONT',name,family,page.evaluate("""async family=>{let faces=await document.fonts.load('16px "'+family+'"','Библия Bible');return faces.map(f=>({family:f.family,status:f.status}))}""",family))
+              b.close()
+          PY
