@@ -34,6 +34,6 @@ jobs:
           git add -- '_s/i/u/pic/ef/0c2070590d11e39dcc5d46f3284aaa/-/5_.jpg'
           if ! git diff --cached --quiet; then
             git commit -m 'Restore user confirmed 250x80 header image'
-            git pull --rebase origin study
+            git pull --rebase --autostash origin study
             git push origin HEAD:study
           fi
