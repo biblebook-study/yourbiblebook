@@ -37,7 +37,7 @@ jobs:
               chapter=re.search(r'глава-(4[0-8])/',unquote(section['url']))
               if not chapter and 'приложен' not in unquote(section['url']): continue
               n=chapter[1] if chapter else 'appendix'
-              candidates=[p for p in pages if p.endswith('.html') and 'iezek' in p.lower() and (re.search(r'(?:^|[^0-9])'+n+r'(?:[^0-9]|$)',p) if n!='appendix' else 'prilozh' in p.lower())]
+              candidates=[p for p in pages if p.endswith('.html') and ('iezek' in p.lower() or (n=='appendix' and p=='prilozhenie.html')) and (re.search(r'(?:^|[^0-9])'+n+r'(?:[^0-9]|$)',p) if n!='appendix' else 'prilozh' in p.lower())]
               if not candidates: print('UNMATCHED SECTION',n,'available:',[p for p in pages if 'iezek' in p.lower() and p.endswith('.html')])
               for p in candidates:
                   soup=BeautifulSoup(subprocess.check_output(['git','show',base+':'+p]),'html.parser')
