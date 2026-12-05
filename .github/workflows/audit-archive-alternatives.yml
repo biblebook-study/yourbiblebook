@@ -1,0 +1,37 @@
+name: Audit alternative archive records
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-archive-alternatives.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          mkdir -p /tmp/alternatives
+          python3 - <<'PY'
+          import urllib.request,urllib.parse,json,time
+          from pathlib import Path
+          paths=['u/e2/5db416bcda11e38efd91e7c45aa83f/-/40,6.jpg','u/af/f1aa58be4411e3815032d0c45aa83f/-/47,8-10.jpg','u/d5/6d253af82811e5b15c8180bcc7380a/-/Волшебство.jpg']
+          report=[]
+          for p in paths:
+              for host in ['i.yourbiblebook.ru/','yourbiblebook.ru/_s/i/']:
+                  target=host+p.rsplit('/',1)[0]+'/*'
+                  q=urllib.parse.urlencode(dict(url=target,output='json',fl='timestamp,original,mimetype,statuscode,digest,length,offset,filename'))
+                  r=dict(target=target)
+                  try:
+                      with urllib.request.urlopen(urllib.request.Request('https://web.archive.org/cdx/search/cdx?'+q,headers={'User-Agent':'Mozilla/5.0'}),timeout=30) as f: r['records']=json.loads(f.read())
+                  except Exception as e: r['error']=str(e)
+                  report.append(r)
+                  print('ALTERNATIVES',json.dumps(r,ensure_ascii=False))
+                  time.sleep(5)
+          Path('/tmp/alternatives/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: alternative-archive-records
+          path: /tmp/alternatives/
