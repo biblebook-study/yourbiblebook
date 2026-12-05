@@ -1,0 +1,53 @@
+name: Audit original header image
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-header-original.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - run: |
+          pip install pillow requests
+          mkdir -p /tmp/header
+          python3 - <<'PY'
+          import requests,hashlib,io
+          from pathlib import Path
+          from PIL import Image,ImageDraw
+          p='_s/i/u/pic/ef/0c2070590d11e39dcc5d46f3284aaa/-/5_.jpg'
+          original='http://i.yourbiblebook.ru/'+p.removeprefix('_s/i/')
+          candidates=[]
+          for f in Path('_s/i').rglob('*'):
+              if not f.is_file(): continue
+              try:
+                  im=Image.open(f)
+                  if f.name=='5_.jpg' or im.width/im.height>2.5:
+                      candidates.append((str(f),im.copy()))
+              except Exception: pass
+          for ts in ['20221007050213','20160519','2018','2020']:
+              try:
+                  r=requests.get('https://web.archive.org/web/'+ts+'id_/'+original,timeout=25)
+                  im=Image.open(io.BytesIO(r.content)); im.load()
+                  Path('/tmp/header/'+ts+'.jpg').write_bytes(r.content)
+                  candidates.append((ts,im))
+                  print('ARCHIVE',ts,im.size,hashlib.sha256(r.content).hexdigest())
+              except Exception as e: print('ARCHIVE ERROR',ts,str(e))
+          sheet=Image.new('RGB',(800,max(1,len(candidates))*110),'white')
+          d=ImageDraw.Draw(sheet)
+          for i,(name,im) in enumerate(candidates):
+              print('CANDIDATE',name,im.size)
+              im.thumbnail((780,85))
+              sheet.paste(im.convert('RGB'),(10,i*110))
+              d.text((10,i*110+86),name.encode('ascii','replace').decode(),fill='black')
+          sheet.save('/tmp/header/contact-sheet.jpg')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: header-image-evidence
+          path: /tmp/header/
