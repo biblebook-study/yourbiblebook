@@ -1,0 +1,19 @@
+name: Protect confirmed layout
+on:
+  push:
+    branches: [study]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          test "$(git rev-parse origin/main)" = "517c12ed0ba0c2b5f6a1922b3d91b0de01e9d5a2"
+          git diff --exit-code 7bbce265ebf83a5faed94e52411b325d8dc05563 HEAD -- index.html css/home-slider-local.css js/home-slider-local.js '_s/i/u/pic/ef/0c2070590d11e39dcc5d46f3284aaa/-/5_.jpg' '_s/i/u/pic/09/79b13a117211e48e328b254019a22d' '_s/i/u/pic/0b/1f420c117211e48e328b254019a22d' '_s/i/u/pic/0b/94db2a117211e48e328b254019a22d' '_s/i/u/pic/0b/c2bd10117211e492bd8b254019a22d' '_s/i/u/pic/0c/45301a117211e492bd8b254019a22d' '_s/i/u/pic/0d/03b058117211e492bd8b254019a22d' '_s/i/u/pic/0e/24c788117211e492bd8b254019a22d'
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
