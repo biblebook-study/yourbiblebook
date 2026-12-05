@@ -6,6 +6,7 @@ on:
     paths: ['.github/workflows/recover-zechariah-image.yml']
 permissions:
   contents: write
+  actions: read
 jobs:
   restore:
     runs-on: ubuntu-latest
@@ -14,6 +15,12 @@ jobs:
         with:
           ref: study
           fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: full-jimdo-catalog
+          run-id: 47518002739
+          github-token: ${{ github.token }}
+          path: /tmp/jimdo-catalog
       - run: |
           python3 - <<'PY'
           from pathlib import Path
@@ -27,7 +34,11 @@ jobs:
               def handle_starttag(self,t,a):
                   if t=='img': self.images.append(dict(a))
           url='https://yourbiblebook.jimdofree.com/%D0%BA%D0%BD%D0%B8%D0%B3%D0%B0-%D0%B7%D0%B0%D1%85%D0%B0%D1%80%D0%B8%D0%B8/%D0%B3%D0%BB%D0%B0%D0%B2%D0%B0-14/'
-          parser=P(); parser.feed(urlopen(Request(url,headers={'User-Agent':'Mozilla/5.0'}),timeout=30).read().decode('utf-8'))
+          parser=P()
+          for f in Path('/tmp/jimdo-catalog').rglob('*.html'):
+              raw=f.read_text(encoding='utf-8',errors='replace')
+              if 'i87f5c6d195bf8753' in raw:
+                  parser.feed(raw); break
           ids={x for a in parser.images for x in __import__('re').findall(r'/image/(i[0-9a-f]+)/',a.get('src','')) if x!='i0963b7736798bdd4'}
           assert ids=={'i87f5c6d195bf8753'},ids
           data=urlopen('https://image.jimcdn.com/app/cms/image/transf/none/path/s5aa4e6b1462f0579/image/i87f5c6d195bf8753/version/1514459664/image.png',timeout=30).read()
