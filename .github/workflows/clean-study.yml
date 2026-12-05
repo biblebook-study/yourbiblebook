@@ -54,14 +54,21 @@ jobs:
               before=path.read_text(encoding="utf-8")
               after=before
               counts=[]
+              removed=[]
               for pattern in patterns:
+                  matches=list(re.finditer(pattern,after,flags=re.DOTALL))
+                  removed.extend(m.group(0) for m in matches)
                   after,n=re.subn(pattern,"",after,flags=re.DOTALL)
                   counts.append(n)
               if any(n>1 for n in counts):
                   errors.append(str(path)+": duplicate structure "+str(counts))
               if prohibited.search(after):
                   errors.append(str(path)+": leftover advertisement/tracker "+str(prohibited.search(after).group(0)))
-              if references(before)!=references(after):
+              expected=Counter(references(before))
+              for block in removed:
+                  expected.subtract(references(block))
+              expected=+expected
+              if expected!=Counter(references(after)):
                   errors.append(str(path)+": non-advertising links or images changed")
               if balance(before)!=balance(after):
                   errors.append(str(path)+": HTML div nesting balance changed")
