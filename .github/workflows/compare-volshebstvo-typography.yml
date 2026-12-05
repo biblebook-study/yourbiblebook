@@ -1,0 +1,54 @@
+name: Compare Volshebstvo typography
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/compare-volshebstvo-typography.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          mkdir -p /tmp/compare/main /tmp/compare/study /tmp/typography
+          git archive 517c12ed0ba0c2b5f6a1922b3d91b0de01e9d5a2 | tar -x -C /tmp/compare/main
+          git archive HEAD | tar -x -C /tmp/compare/study
+          pip install playwright
+          playwright install --with-deps chromium
+          python3 -m http.server 8765 --directory /tmp/compare >/tmp/server.log 2>&1 &
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          results={}
+          with sync_playwright() as p:
+              browser=p.chromium.launch()
+              for branch in ('main','study'):
+                  page=browser.new_page(viewport={'width':1280,'height':900})
+                  page.route('**/*',lambda r:r.continue_() if r.request.url.startswith('http://127.0.0.1:8765/') else r.abort())
+                  page.goto('http://127.0.0.1:8765/'+branch+'/volshebstvo.html')
+                  results[branch]=page.evaluate("""()=>Array.from(document.querySelectorAll('p,span,h1,h2,h3')).filter(e=>e.closest('.block-text') && e.textContent.trim() && !e.closest('#ads,.block-type-counters')).map(e=>{let s=getComputedStyle(e);return {tag:e.tagName,text:e.textContent.trim(),family:s.fontFamily,size:s.fontSize,weight:s.fontWeight,lineHeight:s.lineHeight,color:s.color,align:s.textAlign,margin:s.margin,padding:s.padding}})""")
+                  page.close()
+              browser.close()
+          a,b=results['main'],results['study']
+          from collections import Counter
+          def rows(items): return Counter(json.dumps(x,ensure_ascii=False,sort_keys=True) for x in items)
+          removed=list((rows(a)-rows(b)).elements())
+          added=list((rows(b)-rows(a)).elements())
+          report=dict(original=len(a),restored=len(b),removed=removed,added=added)
+          Path('/tmp/typography/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('ORIGINAL',len(a),'RESTORED',len(b),'REMOVED',len(removed),'ADDED',len(added))
+          for x in removed[:10]: print('ORIGINAL DIFFERENCE',x[:350])
+          for x in added[:10]: print('RESTORED DIFFERENCE',x[:350])
+          assert a and b
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: typography-comparison
+          path: /tmp/typography/
