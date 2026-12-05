@@ -1,0 +1,51 @@
+name: Repair verified Word footnotes
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/repair-word-footnotes.yml']
+permissions:
+  contents: write
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          pip install beautifulsoup4
+          python3 - <<'PY'
+          from pathlib import Path
+          from bs4 import BeautifulSoup
+          from urllib.parse import urlsplit,unquote
+          import re,html
+          changes={}
+          count=0
+          pattern=re.compile(r'(<a\b[^>]*?\bhref\s*=\s*)(["\x27])(file:[^"\x27]*)(\2)',re.I)
+          for p in sorted(Path('.').glob('*.html')):
+              s=p.read_bytes().decode('utf-8')
+              soup=BeautifulSoup(s,'html.parser')
+              def replace(m):
+                  global count
+                  frag=unquote(urlsplit(html.unescape(m[3])).fragment)
+                  if not re.fullmatch(r'_?ftn(?:ref)?\d+',frag,re.I): return m[0]
+                  targets=[e for e in soup.find_all(True) if e.get('id')==frag or e.get('name')==frag]
+                  assert len(targets)==1,(p,frag)
+                  count+=1
+                  return m[1]+m[2]+'#'+frag+m[4]
+              new=pattern.sub(replace,s)
+              if new!=s: changes[p]=new
+          assert count==186,count
+          assert Path('index.html') not in changes
+          for p,s in changes.items(): p.write_bytes(s.encode('utf-8'))
+          print('REPAIRED',count,'PAGES',len(changes))
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git add -- '*.html'
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Repair 186 verified local footnote destinations'
+          git pull --rebase --autostash origin study
+          git push origin HEAD:study
