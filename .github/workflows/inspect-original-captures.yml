@@ -1,0 +1,45 @@
+name: Inspect known original captures
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/inspect-original-captures.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          pip install Pillow
+          mkdir -p /tmp/captures
+          python3 - <<'PY'
+          import urllib.request,urllib.parse,hashlib,io,json,time
+          from pathlib import Path
+          from PIL import Image
+          records=[('40,6.jpg','20160519203531','u/e2/5db416bcda11e38efd91e7c45aa83f/-/40,6.jpg'),('47,8-10.jpg','20160519201701','u/af/f1aa58be4411e3815032d0c45aa83f/-/47,8-10.jpg')]
+          report=[]
+          for name,ts,path in records:
+              for mode in ('id_','im_',''):
+                  u='https://web.archive.org/web/'+ts+mode+'/http://i.yourbiblebook.ru/'+urllib.parse.quote(path,safe='/,')
+                  r=dict(name=name,url=u)
+                  try:
+                      with urllib.request.urlopen(urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0','Accept':'image/*,*/*;q=0.8'}),timeout=55) as f:
+                          data=f.read(); r.update(status=f.status,final_url=f.url,mime=f.headers.get('Content-Type'),size=len(data),sha256=hashlib.sha256(data).hexdigest(),prefix=data[:100].hex())
+                      try:
+                          im=Image.open(io.BytesIO(data)); r.update(format=im.format,dimensions=im.size); im.verify()
+                          Path('/tmp/captures',name).write_bytes(data)
+                          r['valid_image']=True
+                      except Exception as e:
+                          r['decode_error']=str(e)
+                          Path('/tmp/captures',name+'.'+(mode or 'replay')+'.bin').write_bytes(data)
+                  except Exception as e: r['error']=str(e)
+                  report.append(r); print('PAYLOAD',json.dumps(r,ensure_ascii=False))
+                  time.sleep(4)
+          Path('/tmp/captures/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: original-capture-diagnostics
+          path: /tmp/captures/
