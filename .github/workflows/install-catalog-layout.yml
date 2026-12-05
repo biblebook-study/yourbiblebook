@@ -10,7 +10,7 @@ permissions:
 jobs:
   restore:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 26
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,7 +34,7 @@ jobs:
           report=[]
           for path,(ts,url,mime,digest,length) in records.items():
               if Path(path).exists(): continue
-              for mode in ['id_','']:
+              for mode in ['id_','im_','']:
                   archive='https://web.archive.org/web/'+ts+mode+'/'+url
                   try:
                       req=urllib.request.Request(archive,headers={'User-Agent':'Author website preservation audit'})
@@ -49,7 +49,7 @@ jobs:
                       print('RESTORED',path,len(data),flush=True)
                       break
                   except Exception as e: print('REPLAY ERROR',path,mode,str(e),flush=True)
-                  time.sleep(3)
+                  time.sleep(5)
               time.sleep(3)
           Path('/tmp/recovered-layout/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
           print('RESTORED COUNT',len(report))
