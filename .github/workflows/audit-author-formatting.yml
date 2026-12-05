@@ -1,0 +1,59 @@
+name: Audit author formatting
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-author-formatting.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          python3 - <<'PY'
+          import subprocess,json
+          from pathlib import Path
+          from html.parser import HTMLParser
+          from collections import Counter
+          original='517c12ed0ba0c2b5f6a1922b3d91b0de01e9d5a2'
+          class Audit(HTMLParser):
+              def __init__(self):
+                  super().__init__();self.stack=[];self.records=Counter()
+              def handle_starttag(self,t,attrs):
+                  a=dict(attrs)
+                  skip=(self.stack and self.stack[-1][1]) or t in ('script','style','noscript','template') or a.get('id')=='ads' or bool(set(a.get('class','').split()) & {'block-type-counters','block-type-siteinfo','setup-bottom-panel'})
+                  if t not in ('area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr'):
+                      self.stack.append((t,skip,a))
+              def handle_endtag(self,t):
+                  for i in range(len(self.stack)-1,-1,-1):
+                      if self.stack[i][0]==t:
+                          del self.stack[i:];break
+              def handle_data(self,d):
+                  if not d.strip() or (self.stack and self.stack[-1][1]):return
+                  if not any('block-text' in a.get('class','').split() for t,s,a in self.stack):return
+                  fmt=tuple((t,tuple((k,a[k]) for k in ('style','align','color','face','size','class') if k in a)) for t,s,a in self.stack if t in ('b','strong','i','em','u','s','strike','sup','sub','font','p','span','h1','h2','h3','h4','blockquote','div','li','td'))
+                  self.records[(' '.join(d.split()),fmt)]+=1
+          report=[];count=0
+          for p in sorted(Path('.').rglob('*.html')):
+              try:
+                  old=subprocess.check_output(['git','show',original+':'+str(p)],stderr=subprocess.DEVNULL).decode('utf-8')
+                  new=p.read_text()
+              except (UnicodeError,subprocess.CalledProcessError):continue
+              a=Audit();a.feed(old);b=Audit();b.feed(new);count+=1
+              if a.records!=b.records:
+                  report.append({'page':str(p),'removed':[repr(x) for x in (a.records-b.records).items()][:15],'added':[repr(x) for x in (b.records-a.records).items()][:15]})
+          print('PAGES',count,'FORMAT DIFFERENCES',len(report))
+          for row in report[:15]:print(json.dumps(row,ensure_ascii=False))
+          Path('/tmp/author-formatting.json').write_text(json.dumps({'pages':count,'differences':report},ensure_ascii=False,indent=2))
+          assert count==307
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: author-formatting-audit
+          path: /tmp/author-formatting.json
