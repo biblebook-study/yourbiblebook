@@ -1,0 +1,76 @@
+name: Search original images CDX
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/search-image-cdx.yml'
+permissions:
+  contents: read
+jobs:
+  search:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          mkdir -p /tmp/image-cdx
+          python3 - <<'PY'
+          from pathlib import Path
+          from html.parser import HTMLParser
+          from urllib.parse import unquote,quote,urlencode,urlsplit
+          from urllib.request import urlopen,Request
+          from datetime import datetime
+          import json,re,time
+          missing=set()
+          extensions={'.jpg','.jpeg','.png','.gif','.webp','.svg','.ico','.bmp','.avif'}
+          def inspect(url):
+              path=unquote(urlsplit(url).path).lstrip('/')
+              if path.startswith('_s/i/u/') and Path(path).suffix.lower() in extensions and not Path(path).is_file():
+                  missing.add(path)
+          class Inspector(HTMLParser):
+              def handle_starttag(self,tag,attrs):
+                  if tag=='img': inspect(dict(attrs).get('src',''))
+          pages=0
+          for p in Path('.').rglob('*.html'):
+              try: raw=p.read_text(encoding='utf-8')
+              except UnicodeDecodeError: continue
+              pages+=1
+              Inspector().feed(raw)
+              for m in re.finditer(r"""url\(\s*['"]?([^'")]+)['"]?\s*\)""",raw,re.I): inspect(m[1].strip())
+          print('Pages:',pages,'Missing original host images:',len(missing),flush=True)
+          results=[]
+          target=datetime(2022,10,7,5,2,13)
+          report=Path('/tmp/image-cdx/wayback-images-search.json')
+          for path in sorted(missing):
+              original='http://i.yourbiblebook.ru/'+quote(path.removeprefix('_s/i/'),safe='/')
+              result=dict(path=path,original=original,captures=[])
+              params=urlencode(dict(url=original,output='json',filter='statuscode:200',fl='timestamp,original,mimetype,statuscode,digest'))
+              try:
+                  req=Request('https://web.archive.org/cdx/search/cdx?'+params,headers={'User-Agent':'Mozilla/5.0'})
+                  with urlopen(req,timeout=25) as response: data=json.loads(response.read())
+                  for row in data[1:]:
+                      ts,orig,mime,status,digest=row
+                      result['captures'].append(dict(timestamp=ts,original=orig,mimetype=mime,status=status,digest=digest,archive='https://web.archive.org/web/'+ts+'id_/'+orig))
+                  result['captures'].sort(key=lambda c:abs((datetime.strptime(c['timestamp'],'%Y%m%d%H%M%S')-target).total_seconds()))
+                  print('CAPTURES',path,len(result['captures']),result['captures'][:1],flush=True)
+              except Exception as e:
+                  result['error']=str(e)
+                  print('ERROR',path,str(e),flush=True)
+              results.append(result)
+              report.write_text(json.dumps(results,ensure_ascii=False,indent=2))
+              time.sleep(2)
+          report.write_text(json.dumps(results,ensure_ascii=False,indent=2))
+          print('With captures:',sum(bool(r['captures']) for r in results),'Errors:',sum('error' in r for r in results))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: original-image-cdx-report
+          path: /tmp/image-cdx/
+      - run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 scripts/verify_texts.py
+          PYTHONDONTWRITEBYTECODE=1 python3 scripts/verify_assets.py
+          test -z "$(git status --porcelain)"
