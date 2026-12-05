@@ -1,0 +1,71 @@
+name: Match Jimdo illustrations
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/match-jimdo-images.yml'
+permissions:
+  contents: read
+jobs:
+  match:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p /tmp/jimdo-match
+          python3 - <<'PY'
+          import sys,json,re,unicodedata
+          from pathlib import Path
+          from urllib.parse import quote,unquote,urlsplit,urljoin
+          from urllib.request import urlopen,Request
+          from html.parser import HTMLParser
+          from collections import defaultdict
+          sys.path.insert(0,'scripts')
+          from verify_assets import refs,local
+          from verify_texts import git
+          files=set(git('ls-files','-z').decode().split('\0'))
+          missing=defaultdict(set)
+          for p in sorted(files):
+              if not p.endswith('.html'): continue
+              try: rr=refs(Path(p).read_bytes())
+              except UnicodeDecodeError: continue
+              for tag,u in rr:
+                  d=local(p,u)
+                  if d and d not in files and d.startswith('_s/'):
+                      missing[d].add(p)
+          def norm(s):
+              return unicodedata.normalize('NFC',unquote(s)).casefold().strip()
+          class Scan(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.images=[]
+                  self.context=''
+              def handle_data(self,d):
+                  if d.strip(): self.context=(self.context+' '+d.strip())[-500:]
+              def handle_starttag(self,t,attrs):
+                  if t=='img': self.images.append((dict(attrs),self.context))
+          base='https://yourbiblebook.jimdofree.com'
+          paths=['/статьи/волшебство/','/книга-захарии/глава-14/','/книга-иезекииля/приложение/']+['/книга-иезекииля/храм-иезекииля-глава-'+str(n)+'/' for n in range(40,49)]
+          report=[]
+          for path in paths:
+              url=base+quote(path)
+              try:
+                  with urlopen(Request(url,headers={'User-Agent':'Mozilla/5.0'}),timeout=40) as r: raw=r.read().decode('utf-8')
+              except Exception as e:
+                  print('ERROR',path,e); continue
+              p=Scan(); p.feed(raw)
+              for a,ctx in p.images:
+                  names={norm(a.get(k,'')) for k in ('alt','title','data-filename')}
+                  for k in ('src','data-src','data-original'):
+                      if a.get(k): names.add(norm(urlsplit(a[k]).path.rsplit('/',1)[-1]))
+                  matches=[d for d in missing if norm(Path(d).name) in names]
+                  report.append(dict(page=url,attributes=a,context=ctx,matches=matches))
+                  print('IMAGE',path,json.dumps(a,ensure_ascii=False),'MATCH',matches)
+          Path('/tmp/jimdo-match/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('Exact filename candidate records:',sum(bool(r['matches']) for r in report))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jimdo-match-report
+          path: /tmp/jimdo-match/
