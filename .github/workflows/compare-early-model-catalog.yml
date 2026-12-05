@@ -1,0 +1,61 @@
+name: Compare early model catalog
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/compare-early-model-catalog.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: early-model-source
+          run-id: 47577937225
+          github-token: ${{ github.token }}
+          path: /tmp/catalog
+      - run: |
+          pip install requests pillow numpy
+          python3 - <<'PY'
+          import json,requests,io,hashlib,base64
+          from pathlib import Path
+          from PIL import Image
+          import numpy as np
+          from concurrent.futures import ThreadPoolExecutor
+          out=Path('/tmp/early-comparison');out.mkdir()
+          local=[]
+          for p in Path('_s/i/u').rglob('*'):
+              if p.is_file():
+                  try:
+                      im=Image.open(p).convert('RGB')
+                      local.append((str(p),np.asarray(im.resize((128,128)),dtype=float)))
+                  except Exception:pass
+          records={}
+          for group in json.loads(Path('/tmp/catalog/early-model-source.json').read_text()):
+              for row in group.get('records',[])[1:]:
+                  if row[3].startswith('image/'):records[row[1]]=row
+          def check(item):
+              n,(ts,u,status,mime,digest,length)=item
+              try:
+                  r=requests.get('https://web.archive.org/web/'+ts+'id_/'+u,timeout=30);r.raise_for_status()
+                  im=Image.open(io.BytesIO(r.content));im.load()
+                  a=np.asarray(im.convert('RGB').resize((128,128)),dtype=float)
+                  matches=sorted((float(np.abs(a-b).mean()),p) for p,b in local)[:3]
+                  verified=base64.b32encode(hashlib.sha1(r.content).digest()).decode()==digest
+                  im.thumbnail((320,240));im.convert('RGB').save(out/f'{n:03}.jpg')
+                  row=dict(url=u,timestamp=ts,digest_verified=verified,matches=matches,thumbnail=f'{n:03}.jpg')
+              except Exception as e:row=dict(url=u,error=str(e))
+              print(json.dumps(row,ensure_ascii=False),flush=True);return row
+          with ThreadPoolExecutor(max_workers=4) as pool:rows=list(pool.map(check,enumerate(records.values())))
+          (out/'report.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          print('TOTAL',len(rows),'VALID',sum('matches' in r for r in rows),'EXACT',sum(r.get('matches',[[1]])[0][0]==0 for r in rows))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: early-model-comparison
+          path: /tmp/early-comparison/
