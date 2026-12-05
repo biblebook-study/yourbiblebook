@@ -1,0 +1,64 @@
+name: Audit exact removed content
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-removed-content.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          mkdir -p /tmp/removed-content
+          python3 - <<'PY'
+          from pathlib import Path
+          from html.parser import HTMLParser
+          from collections import Counter
+          import subprocess,json,re,difflib
+          base='517c12ed0ba0c2b5f6a1922b3d91b0de01e9d5a2'
+          class P(HTMLParser):
+              def __init__(self):
+                  super().__init__(); self.stack=[]; self.text=[]; self.media=Counter(); self.blocks=Counter()
+              def handle_starttag(self,t,attrs):
+                  a=dict(attrs); label=(a.get('id') or '')+' '+(a.get('class') or '')
+                  if 'block-text' in label or 'b_script_93589' in label: self.blocks[(t,label)]+=1
+                  if t in ('img','a','iframe','video','audio','object','embed','source'):
+                      self.media[(t,a.get('src') or a.get('href') or a.get('data') or '')]+=1
+                  if t not in ('area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr'): self.stack.append(t)
+              def handle_endtag(self,t):
+                  if t in self.stack:
+                      i=len(self.stack)-1-self.stack[::-1].index(t); del self.stack[i:]
+              def handle_data(self,d):
+                  if not any(t in self.stack for t in ('script','style','template')):
+                      s=' '.join(d.split())
+                      if s: self.text.append(s)
+          report=[]; counts=Counter()
+          for p in sorted(Path('.').rglob('*.html')):
+              try:
+                  old=subprocess.check_output(['git','show',base+':'+str(p)]).decode('utf-8-sig')
+                  new=p.read_bytes().decode('utf-8-sig')
+              except (UnicodeDecodeError,subprocess.CalledProcessError): continue
+              a=P(); b=P(); a.feed(old); b.feed(new)
+              removed=[]
+              for op,i,j,k,l in difflib.SequenceMatcher(None,a.text,b.text,autojunk=False).get_opcodes():
+                  if op in ('delete','replace'): removed.extend(a.text[i:j])
+              blocks=[list(k)+[v] for k,v in (a.blocks-b.blocks).items()]
+              media=[list(k)+[v] for k,v in (a.media-b.media).items()]
+              if removed or blocks or media:
+                  report.append(dict(page=str(p),removed_text=removed,removed_protected_blocks=blocks,removed_media=media))
+                  counts.update(dict(pages=1,text_segments=len(removed),protected_blocks=sum(x[-1] for x in blocks),media=sum(x[-1] for x in media)))
+          Path('/tmp/removed-content/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('Removed content totals:',dict(counts))
+          print('Distinct removed text:',sorted({s for r in report for s in r['removed_text']})[:100])
+          print('Distinct removed protected containers:',sorted({tuple(x[:2]) for r in report for x in r['removed_protected_blocks']})[:100])
+          PY
+          python3 scripts/verify_texts.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exact-removed-content
+          path: /tmp/removed-content/
