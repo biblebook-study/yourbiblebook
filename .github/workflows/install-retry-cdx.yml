@@ -35,7 +35,7 @@ jobs:
           for r in sorted(records,key=lambda r:Path(r['path']).exists()):
               p=Path(r['path'])
               if p.exists() or str(p) in original or not str(p).startswith('_s/i/u/') or '..' in p.parts: continue
-              if not r['captures']: continue
+              if not r.get('captures'): continue
               for c in sorted(r['captures'],key=lambda c:abs(int(c['timestamp'][:8])-20221007))[:3]:
                   u='https://web.archive.org/web/'+c['timestamp']+'id_/'+c['original']
                   if urlsplit(u).hostname!='web.archive.org': continue
