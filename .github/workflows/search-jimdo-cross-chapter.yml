@@ -1,0 +1,51 @@
+name: Search Jimdo cross chapter illustrations
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/search-jimdo-cross-chapter.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          pip install requests beautifulsoup4
+          python3 - <<'PY'
+          import requests,json,re,concurrent.futures
+          from bs4 import BeautifulSoup
+          from urllib.parse import unquote
+          base='https://yourbiblebook.jimdofree.com'
+          r=requests.get(base+'/sitemap.xml',timeout=60);r.raise_for_status()
+          import xml.etree.ElementTree as ET
+          urls=[e.text for e in ET.fromstring(r.content).iter() if e.tag.split('}')[-1]=='loc' and e.text]
+          urls=[u for u in urls if 'книга-иезекииля' in unquote(u)]
+          def scan(u):
+              try:
+                  r=requests.get(u,timeout=45);r.raise_for_status()
+                  s=BeautifulSoup(r.text,'html.parser')
+                  for t in s(['script','style','noscript']):t.decompose()
+                  rows=[]
+                  for i,img in enumerate(s.find_all('img'),1):
+                      parts=[]
+                      for t in img.previous_elements:
+                          if isinstance(t,str) and t.strip():parts.append(t.strip())
+                          if sum(map(len,parts))>800:break
+                      before=' '.join(reversed(parts))[-800:]
+                      rows.append(dict(order=i,src=img.get('src'),attributes=dict(img.attrs),before=before))
+                  return dict(url=u,images=rows)
+              except Exception as e:return dict(url=u,error=str(e))
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:rows=list(pool.map(scan,urls))
+          print('PAGES',len(rows),'ERRORS',sum('error' in r for r in rows),'IMAGES',sum(len(r.get('images',[])) for r in rows))
+          for r in rows:
+              for i in r.get('images',[]):
+                  if re.search(r'восточн.{0,30}ворот|порог.{0,40}ворот|мертв.{0,20}мор|рыболов|Ен-Гед',i['before'],re.I):print(json.dumps(dict(page=r['url'],**i),ensure_ascii=False))
+          open('/tmp/jimdo-cross-chapter.json','w').write(json.dumps(rows,ensure_ascii=False,indent=2))
+          assert urls
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: jimdo-cross-chapter-catalog
+          path: /tmp/jimdo-cross-chapter.json
