@@ -1,0 +1,39 @@
+name: Recheck Jimdo chapter 40
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/recheck-jimdo-chapter40.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          pip install requests beautifulsoup4
+          python3 - <<'PY'
+          import requests,json
+          from bs4 import BeautifulSoup
+          from pathlib import Path
+          url='https://yourbiblebook.jimdofree.com/книга-иезекииля/храм-иезекииля-глава-40/'
+          r=requests.get(url,timeout=60);r.raise_for_status()
+          s=BeautifulSoup(r.text,'html.parser')
+          rows=[]
+          for i,img in enumerate(s.find_all('img'),1):
+              prev=' '.join(t.strip() for t in img.previous_strings if t.strip())[:0] if False else ''
+              parts=[]
+              for t in img.previous_elements:
+                  if isinstance(t,str) and t.strip():parts.append(t.strip())
+                  if sum(map(len,parts))>600:break
+              rows.append({'order':i,'attributes':dict(img.attrs),'preceding':' '.join(reversed(parts))[-600:]})
+          print('IMAGES',len(rows))
+          for row in rows:print(json.dumps(row,ensure_ascii=False))
+          Path('/tmp/chapter40').mkdir(exist_ok=True)
+          Path('/tmp/chapter40/source.html').write_text(r.text)
+          Path('/tmp/chapter40/images.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chapter40-source-recheck
+          path: /tmp/chapter40/
