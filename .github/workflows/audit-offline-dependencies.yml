@@ -1,0 +1,36 @@
+name: Audit offline dependencies
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-offline-dependencies.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - run: |
+          mkdir -p /tmp/offline
+          python3 - <<'PY'
+          import re,json,collections
+          from pathlib import Path
+          records=collections.defaultdict(list)
+          for p in Path('.').rglob('*'):
+              if p.suffix.lower() not in ('.html','.css','.js') or '.git' in p.parts: continue
+              try: s=p.read_text()
+              except UnicodeError: continue
+              for m in re.finditer(r'''(?:url\(\s*['"]?|@import\s+['"]|(?:src|href)\s*=\s*['"])((?:https?:)?//[^'"\s)<>]+)''',s,re.I):
+                  url=m.group(1)
+                  records[url].append(dict(file=str(p),context=s[max(0,m.start()-80):m.end()+80]))
+          report=[dict(url=u,count=len(v),references=v) for u,v in sorted(records.items())]
+          Path('/tmp/offline/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          for r in report: print('EXTERNAL',r['count'],r['url'],r['references'][0]['context'][:220])
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: offline-dependency-inventory
+          path: /tmp/offline/
