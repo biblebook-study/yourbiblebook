@@ -1,0 +1,60 @@
+name: Audit internal navigation
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/audit-navigation.yml'
+      - '**.html'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p /tmp/navigation
+          python3 - <<'PY'
+          from pathlib import Path
+          from html.parser import HTMLParser
+          from urllib.parse import urljoin,urlsplit,unquote
+          import json,collections
+          root='https://biblebook-study.github.io/yourbiblebook/'
+          pages={}; links=[]
+          class Parser(HTMLParser):
+              def __init__(self,p):
+                  super().__init__(); self.p=p; self.ids=set()
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if a.get('id'): self.ids.add(a['id'])
+                  if tag=='a':
+                      if a.get('name'): self.ids.add(a['name'])
+                      if a.get('href'): links.append((self.p,a['href']))
+          for p in Path('.').rglob('*.html'):
+              try: raw=p.read_text(encoding='utf-8-sig')
+              except UnicodeDecodeError: continue
+              parser=Parser(str(p)); parser.feed(raw); pages[str(p)]=parser.ids
+          issues=collections.defaultdict(list)
+          for page,href in links:
+              try: u=urlsplit(urljoin(root+page,href))
+              except ValueError: continue
+              if u.hostname in ('yourbiblebook.ru','www.yourbiblebook.ru'):
+                  issues['old_domain'].append([page,href]); continue
+              if u.hostname!='biblebook-study.github.io': continue
+              if not u.path.startswith('/yourbiblebook/'):
+                  issues['outside_project'].append([page,href]); continue
+              dest=unquote(u.path[len('/yourbiblebook/'):])
+              if not dest or dest.endswith('/'): dest+='index.html'
+              if not Path(dest).is_file(): issues['missing_target'].append([page,href,dest])
+              elif u.fragment and dest in pages and unquote(u.fragment) not in pages[dest]: issues['missing_anchor'].append([page,href,dest])
+          for k,v in issues.items():
+              print(k,len(v),'unique hrefs',len({x[1] for x in v}))
+              for x in v[:20]: print(x)
+          Path('/tmp/navigation/report.json').write_text(json.dumps(dict(pages=len(pages),links=len(links),issues=issues),ensure_ascii=False,indent=2))
+          print('Pages:',len(pages),'Links:',len(links))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: navigation-audit
+          path: /tmp/navigation/
