@@ -1,0 +1,52 @@
+name: Review Jimdo candidates
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/review-jimdo-candidates.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: staged-jimdo-candidates
+          run-id: 47517565072
+          github-token: ${{ github.token }}
+          path: /tmp/staged
+      - run: |
+          python3 -m pip install Pillow
+          python3 - <<'PY'
+          from PIL import Image
+          from pathlib import Path
+          import json,html,hashlib,collections
+          root=Path('/tmp/staged')
+          records=json.loads((root/'report.json').read_text())
+          groups=collections.defaultdict(list)
+          rows=[]
+          for r in records:
+              d=r['destination']
+              p=root/'files'/d
+              with Image.open(p) as im:
+                  im.verify()
+              with Image.open(p) as im:
+                  im.load()
+                  r['dimensions']=list(im.size)
+              r['sha256']=hashlib.sha256(p.read_bytes()).hexdigest()
+              groups[r['sha256']].append(d)
+              rows.append('<figure><img loading="lazy" src="'+html.escape('files/'+d,quote=True)+'" style="max-width:480px;max-height:360px"><figcaption>'+html.escape(d)+' — '+str(r['dimensions'])+' — '+str(r['score'])+'</figcaption></figure>')
+          for v in groups.values():
+              if len(v)>1: print('IDENTICAL CONTENT',v)
+          (root/'review.html').write_text('<meta charset="utf-8"><h1>Author illustration candidates</h1>'+''.join(rows))
+          (root/'validated.json').write_text(json.dumps(records,ensure_ascii=False,indent=2))
+          print('Decoded images:',len(records),'Unique image hashes:',len(groups))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jimdo-visual-review
+          path: /tmp/staged/
