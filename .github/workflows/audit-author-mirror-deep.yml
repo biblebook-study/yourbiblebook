@@ -1,0 +1,46 @@
+name: Audit author mirror deep
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-author-mirror-deep.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          pip install requests beautifulsoup4
+          python3 - <<'PY'
+          import requests,json,re
+          from bs4 import BeautifulSoup
+          from urllib.parse import urljoin,urlsplit,unquote
+          from pathlib import Path
+          q=['https://yehezkeel.narod.ru/'];seen=set();rows=[]
+          while q and len(seen)<80:
+              u=q.pop(0)
+              if u in seen:continue
+              seen.add(u)
+              try:
+                  r=requests.get(u,timeout=12);r.raise_for_status()
+                  s=BeautifulSoup(r.content,'html.parser')
+                  images=[urljoin(r.url,i.get('src','')) for i in s.find_all('img')]
+                  links=[urljoin(r.url,a.get('href','')).split('#')[0] for a in s.find_all('a',href=True)]
+                  row=dict(url=u,title=s.title.get_text() if s.title else '',images=images,links=links)
+                  for l in links:
+                      p=urlsplit(l)
+                      if p.hostname=='yehezkeel.narod.ru' and (not p.path.rsplit('/',1)[-1].count('.') or re.search(r'\.html?$',p.path,re.I)) and l not in seen and l not in q:q.append(l)
+                  print('PAGE',u,'IMAGES',len(images),'LINKS',len(links),flush=True)
+              except Exception as e:row=dict(url=u,error=str(e))
+              rows.append(row)
+          Path('/tmp/mirror-report.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          print('PAGES',len(rows),'IMAGES',sum(len(r.get('images',[])) for r in rows))
+          for r in rows:
+              for i in r.get('images',[]):
+                  if re.search(r'47|40|волшеб',unquote(i),re.I):print('CANDIDATE',i)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: independent-mirror-inventory
+          path: /tmp/mirror-report.json
