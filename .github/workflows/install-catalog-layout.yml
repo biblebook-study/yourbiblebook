@@ -26,7 +26,7 @@ jobs:
           pip install pillow
           mkdir -p /tmp/recovered-layout
           python3 - <<'PY'
-          import json,urllib.request,hashlib,base64,io,time
+          import json,urllib.request,hashlib,base64,io,time,urllib.parse
           from pathlib import Path
           from PIL import Image
           rows=json.loads(Path('/tmp/catalog/report.json').read_text())
@@ -34,8 +34,8 @@ jobs:
           report=[]
           for path,(ts,url,mime,digest,length) in records.items():
               if Path(path).exists(): continue
-              for mode in ['id_','im_','']:
-                  archive='https://web.archive.org/web/'+ts+mode+'/'+url
+              for mode,variant in [('id_',url),('id_',url.replace('http://','https://',1)),('id_',url.replace('%2C',',')),('id_',url.replace(',', '%2C')),('im_',url.replace('http://','https://',1))]:
+                  archive='https://web.archive.org/web/'+ts+mode+'/'+variant
                   try:
                       req=urllib.request.Request(archive,headers={'User-Agent':'Author website preservation audit'})
                       with urllib.request.urlopen(req,timeout=35) as r: data=r.read(10000000)
@@ -61,7 +61,7 @@ jobs:
           git add _s/i/u/pic/
           if ! git diff --cached --quiet; then
             git commit -m "Restore verified original layout images from archive catalog"
-            git pull --rebase origin study
+            git pull --rebase --autostash origin study
             git push origin HEAD:study
           fi
       - uses: actions/upload-artifact@v4
