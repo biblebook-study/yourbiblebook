@@ -9204,7 +9204,7 @@ a.field-button, .forms-black a.field-button {
   color: #000;
 }
 .forms, .field-button {
-  behavior: url(http://yourbiblebook.ru/_s/js/PIE.htc);
+  
 }
 .field-button {
   -moz-border-radius: 15px;
@@ -10904,7 +10904,7 @@ a.field-button, .forms-black a.field-button {
     -webkit-border-radius:10px 10px 0 0;
         -moz-border-radius:10px 10px 0 0;
             border-radius:10px 10px 0 0;
-    behavior: url(http://yourbiblebook.ru/_s/js/PIE.htc);
+    
 }
 .message.as-cart .message-close {
     background: url(../_s/i/cart/bg-close.png) no-repeat;
@@ -10988,7 +10988,7 @@ a.field-button, .forms-black a.field-button {
     /*-webkit-border-radius:10px 10px 0 0;
         -moz-border-radius:10px 10px 0 0;
             border-radius:10px 10px 0 0;*/
-    behavior: url(http://yourbiblebook.ru/_s/js/PIE.htc);
+    
 }
 
 .c.form .row {
@@ -11795,7 +11795,7 @@ body {
     /*height:80px;*/
     min-height: 80px;
     background-repeat:no-repeat;
-    background-image:url('http://i.yourbiblebook.ru/layouts/6e/4a5/8810013b2e93adaf0ea315a17dc.png') !important;
+    background-image:none !important;
     }
 .block-type-logo img {
     width: 100%;
@@ -11817,7 +11817,7 @@ body {
     overflow:hidden;
     background-repeat:no-repeat !important;
     background-position:center center !important;
-    background-image:url('http://i.yourbiblebook.ru/layouts/6f/25e/48cf20e4e2f0b4eb98c8a9afcec.png') !important;
+    background-image:none !important;
     }
 .block-type-rotator {
     background-position:0 0 !important;
@@ -11828,15 +11828,15 @@ body {
 }
 BODY.mainimg-wide .block-type-mainimg, BODY.mainimg-wide .block-type-rotator {
     width:940px;
-    background-image:url('http://i.yourbiblebook.ru/layouts/20/2ec/fafbfe1f9c49a467cdebcb361e6.png') !important;
+    background-image:none !important;
     }
 /* Block type:mainimg page:inner */
 BODY.inner .block-type-mainimg{
     height:160px;
-    background-image:url('http://i.yourbiblebook.ru/layouts/6f/28c/164208ccce4479d992ac3481adb.png') !important;
+    background-image:none !important;
     }
 BODY.inner.mainimg-wide .block-type-mainimg{
-    background-image:url('http://i.yourbiblebook.ru/layouts/4a/357/a30e435cdcd0a59231abd48d447.png') !important;
+    background-image:none !important;
     }
 /* Block type menu */
 /*.block-type-menu li {position:static !important;}*/
@@ -12295,13 +12295,13 @@ BODY.banners-inline .banner{
     display:inline-block;
 }
 /* .banner-1{
-     background-image:url('http://i.yourbiblebook.ru/layouts/89/046/7fb397e47cd545ec64cb08b4b1e.png')  !important;
+     background-image:none  !important;
     }
 .banner-2{
-     background-image:url('http://i.yourbiblebook.ru/layouts/a3/adf/b9c45a979919ec4a12a7ab05375.png')  !important;
+     background-image:none  !important;
     }
 .banner-3{
-     background-image:url('http://i.yourbiblebook.ru/layouts/38/dc4/d94b57f0dbde209953235bf6f85.png')  !important;
+     background-image:none  !important;
     } */
 /* Banner caption */
 .banner-caption{
