@@ -31,7 +31,8 @@ jobs:
                   slide=page.locator('#slider-box > li.local-active img')
                   assert slide.count()==1
                   assert slide.get_attribute('src').endswith('/'+name)
-                  print('SLIDE',i+1,name,'loaded',slide.evaluate('(i)=>i.complete && i.naturalWidth>0'))
+                  assert slide.evaluate('(i)=>i.complete && i.naturalWidth>0'), name
+                  print('SLIDE',i+1,name,'loaded True')
                   page.clock.run_for(3000)
               print('FULL CYCLE VERIFIED')
               browser.close()
