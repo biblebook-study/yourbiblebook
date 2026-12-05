@@ -1,0 +1,68 @@
+name: Recover last original images
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/recover-last-originals.yml']
+permissions:
+  contents: write
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          pip install Pillow
+          python3 - <<'PY'
+          import urllib.request,urllib.parse,json,hashlib,base64,io,time
+          from pathlib import Path
+          from PIL import Image
+          paths=['_s/i/u/e2/5db416bcda11e38efd91e7c45aa83f/-/40,6.jpg','_s/i/u/af/f1aa58be4411e3815032d0c45aa83f/-/47,8-10.jpg','_s/i/u/d5/6d253af82811e5b15c8180bcc7380a/-/Волшебство.jpg']
+          report=[]
+          def get(url):
+              with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0'}),timeout=35) as f: return f.read()
+          for s in paths:
+              p=Path(s)
+              if p.exists(): continue
+              original='http://i.yourbiblebook.ru/'+urllib.parse.quote(s[5:],safe='/')
+              captures=[]
+              for u in [original,original.replace('http:','https:',1)]:
+                  try:
+                      q=urllib.parse.urlencode(dict(url=u,output='json',filter='statuscode:200',fl='timestamp,original,digest',collapse='digest'))
+                      rows=json.loads(get('https://web.archive.org/cdx/search/cdx?'+q))
+                      captures.extend(rows[1:])
+                  except Exception as e: print('CDX',u,e)
+                  time.sleep(3)
+              print('CAPTURES',s,len(captures))
+              for ts,u,digest in sorted(captures,key=lambda r:abs(int(r[0][:8])-20221007)):
+                  try:
+                      data=get('https://web.archive.org/web/'+ts+'id_/'+u)
+                      assert base64.b32encode(hashlib.sha1(data).digest()).decode()==digest
+                      im=Image.open(io.BytesIO(data)); assert im.format=='JPEG'; im.verify()
+                      p.parent.mkdir(parents=True,exist_ok=True)
+                      with p.open('xb') as f: f.write(data)
+                      report.append(dict(path=s,capture=ts,source=u,digest=digest))
+                      print('RESTORED',s,ts)
+                      break
+                  except Exception as e: print('CAPTURE FAILED',ts,e)
+                  time.sleep(3)
+          Path('/tmp/last-originals.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add _s/i/u/
+          if ! git diff --cached --quiet; then
+            git commit -m "Restore verified original archive images"
+            git pull --rebase origin study
+            git push origin HEAD:study
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: last-originals-provenance
+          path: /tmp/last-originals.json
