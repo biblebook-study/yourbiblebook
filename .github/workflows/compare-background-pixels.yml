@@ -1,0 +1,70 @@
+name: Compare original image pixels
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/compare-background-pixels.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          pip install requests pillow beautifulsoup4
+          mkdir -p /tmp/pixels
+          python3 - <<'PY'
+          import requests,io,re,json,hashlib
+          from pathlib import Path
+          from urllib.parse import unquote,quote
+          from concurrent.futures import ThreadPoolExecutor
+          from PIL import Image,ImageChops,ImageStat,ImageDraw
+          from bs4 import BeautifulSoup
+          paths=set()
+          for p in Path('.').glob('*.html'):
+              s=BeautifulSoup(p.read_text(),'html.parser')
+              for e in s.select('.block-type-mainimg'):
+                  m=re.search(r'url\(([^)]+)\)',e.get('style',''))
+                  if m: paths.add(unquote(m[1].strip("'\x22")))
+              for e in s.select('.block-type-logo img,.block-type-rotator img'):
+                  if e.get('src'): paths.add(unquote(e['src']))
+          def compare(p):
+              row={'path':p,'attempts':[]}
+              local=Path(p)
+              if local.exists():
+                  im=Image.open(local).convert('RGB')
+                  row['local_size']=im.size
+              else: im=None
+              original='http://i.yourbiblebook.ru/'+quote(p.removeprefix('_s/i/'),safe='/')
+              for stamp in ['20221007050213','20190218','20160519']:
+                  try:
+                      r=requests.get('https://web.archive.org/web/'+stamp+'id_/'+original,timeout=20)
+                      a={'url':r.url,'status':r.status_code}
+                      remote=Image.open(io.BytesIO(r.content)).convert('RGB')
+                      a['size']=remote.size
+                      a['sha256']=hashlib.sha256(r.content).hexdigest()
+                      if im:
+                          a['pixel_error']=ImageStat.Stat(ImageChops.difference(im.resize((256,128)),remote.resize((256,128)))).mean
+                      remote.save('/tmp/pixels/'+hashlib.sha256(p.encode()).hexdigest()[:12]+'-archive.png')
+                      row['attempts'].append(a)
+                      break
+                  except Exception as e: row['attempts'].append({'stamp':stamp,'error':str(e)})
+              return row
+          with ThreadPoolExecutor(max_workers=6) as pool: rows=list(pool.map(compare,sorted(paths)))
+          sheet=Image.new('RGB',(800,150*len(rows)),'white'); d=ImageDraw.Draw(sheet)
+          for i,r in enumerate(rows):
+              p=Path(r['path']); key=hashlib.sha256(str(p).encode()).hexdigest()[:12]
+              d.text((5,i*150),str(p).encode('ascii','replace').decode(),fill='black')
+              for x,f in [(5,p),(405,Path('/tmp/pixels/'+key+'-archive.png'))]:
+                  if f.exists():
+                      im=Image.open(f).convert('RGB'); im.thumbnail((390,120)); sheet.paste(im,(x,i*150+20))
+              print('IMAGE',json.dumps(r,ensure_ascii=False))
+          sheet.save('/tmp/pixels/comparison.jpg')
+          Path('/tmp/pixels/report.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          print('PATHS',len(rows),'ARCHIVE IMAGES',sum(any('size' in a for a in r['attempts']) for r in rows))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: original-image-pixel-comparison
+          path: /tmp/pixels/
