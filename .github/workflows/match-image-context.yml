@@ -1,0 +1,79 @@
+name: Match illustration context
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths:
+      - '.github/workflows/match-image-context.yml'
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p /tmp/context-match
+          python3 - <<'PY'
+          import sys,re,json
+          from pathlib import Path
+          from html.parser import HTMLParser
+          from urllib.parse import quote,urlsplit
+          from urllib.request import urlopen,Request
+          from difflib import SequenceMatcher
+          sys.path.insert(0,'scripts')
+          from verify_assets import local
+          class Scan(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.parts=[]
+                  self.images=[]
+                  self.skip=0
+              def handle_starttag(self,t,attrs):
+                  if t in ('script','style'): self.skip+=1
+                  if t=='img' and not self.skip:
+                      self.images.append((len(self.parts),dict(attrs)))
+              def handle_endtag(self,t):
+                  if t in ('script','style'): self.skip=max(0,self.skip-1)
+              def handle_data(self,d):
+                  if not self.skip and d.strip(): self.parts.append(d.strip())
+              def records(self):
+                  for i,a in self.images:
+                      yield a,' '.join(self.parts[:i])[-1000:],' '.join(self.parts[i:])[:1000]
+          def norm(s): return ' '.join(re.findall(r'[а-яёa-z0-9]+',s.lower()))
+          def score(a,b): return SequenceMatcher(None,norm(a),norm(b),autojunk=False).ratio()
+          old=[]
+          for p in Path('.').rglob('*.html'):
+              try: raw=p.read_text(encoding='utf-8')
+              except UnicodeDecodeError: continue
+              s=Scan(); s.feed(raw)
+              for a,b,c in s.records():
+                  d=local(str(p),a.get('src',''))
+                  if d and d.startswith('_s/') and not Path(d).exists():
+                      old.append((str(p),d,b,c))
+          base='https://yourbiblebook.jimdofree.com'
+          paths=['/книга-захарии/глава-14/','/книга-иезекииля/приложение/']+['/книга-иезекииля/храм-иезекииля-глава-'+str(n)+'/' for n in range(40,49)]
+          report=[]
+          for path in paths:
+              url=base+quote(path)
+              try:
+                  with urlopen(Request(url,headers={'User-Agent':'Mozilla/5.0'}),timeout=40) as r: raw=r.read().decode('utf-8')
+              except Exception as e: print('ERROR',path,e); continue
+              s=Scan(); s.feed(raw)
+              for a,b,c in s.records():
+                  src=a.get('src','')
+                  if urlsplit(src).hostname!='image.jimcdn.com' or 'i0963b7736798bdd4' in src: continue
+                  # Limit comparison to the chapter number encoded in original filenames.
+                  m=re.search(r'глава-(\d+)',path)
+                  candidates=[x for x in old if not m or re.search(r'(?<!\d)'+m[1]+r'(?!\d)',x[0]) or Path(x[1]).name.startswith(m[1]+',')]
+                  ranked=sorted(((round((score(b,x[2])+score(c,x[3]))/2,3),x) for x in candidates),key=lambda x:-x[0])[:3]
+                  item=dict(source=url,image=src,attributes=a,before=b,after=c,candidates=[dict(score=v,page=x[0],destination=x[1],before=x[2],after=x[3]) for v,x in ranked])
+                  report.append(item)
+                  print('CONTEXT',src,[(v,x[0],x[1]) for v,x in ranked],flush=True)
+          Path('/tmp/context-match/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('Candidate images:',len(report))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: illustration-context-report
+          path: /tmp/context-match/
