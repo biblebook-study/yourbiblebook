@@ -1,0 +1,50 @@
+name: Retry verified chapter 46 background
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/retry-verified-background.yml']
+permissions:
+  contents: write
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          pip install requests pillow
+          python3 - <<'PY'
+          import requests,hashlib,base64,io
+          from pathlib import Path
+          from PIL import Image
+          p=Path('_s/i/u/pic/6f/135720be3011e38a7e741c4019a22d/-/40,2 .jpg')
+          if p.exists(): raise SystemExit('Already present; no overwrite')
+          original='http://i.yourbiblebook.ru/u/pic/6f/135720be3011e38a7e741c4019a22d/-/40%2C2%20.jpg'
+          expected='RIVWQP3NI26DSYWA44MQ6XR45Y43EIMU'
+          for stamp in ['20160519','20160520','20160521','20221007050213']:
+              for mode in ['id_','im_']:
+                  try:
+                      r=requests.get('https://web.archive.org/web/'+stamp+mode+'/'+original,timeout=20)
+                      r.raise_for_status()
+                      digest=base64.b32encode(hashlib.sha1(r.content).digest()).decode()
+                      if digest!=expected: print('DIGEST MISMATCH',r.url,digest); continue
+                      im=Image.open(io.BytesIO(r.content)); im.verify()
+                      if im.format!='JPEG' or im.size!=(940,160): print('UNEXPECTED FORMAT',im.format,im.size); continue
+                      p.parent.mkdir(parents=True,exist_ok=True); p.write_bytes(r.content)
+                      print('VERIFIED',r.url,digest,len(r.content))
+                      raise SystemExit(0)
+                  except Exception as e: print('UNAVAILABLE',stamp,mode,str(e))
+          print('NOT RESTORED')
+          PY
+          python3 scripts/verify_texts.py
+          python3 scripts/verify_assets.py
+          git add -- '_s/i/u/pic/6f/135720be3011e38a7e741c4019a22d/-/40,2 .jpg' || true
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Restore digest verified chapter 46 background'
+            git pull --rebase --autostash origin study
+            git push origin HEAD:study
+          fi
