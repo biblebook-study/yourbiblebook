@@ -1,0 +1,65 @@
+name: Validate illustration content anchors
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-sequence-anchors.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          name: ezekiel-order-comparison
+          run-id: 47524363877
+          github-token: ${{ github.token }}
+          path: /tmp/comparison
+      - uses: actions/download-artifact@v4
+        with:
+          name: ezekiel-ordered-catalog
+          run-id: 47523698003
+          github-token: ${{ github.token }}
+          path: /tmp/catalog
+      - run: |
+          pip install Pillow
+          mkdir -p /tmp/anchors
+          python3 - <<'PY'
+          import json,io,urllib.request,time
+          from pathlib import Path
+          from PIL import Image,ImageChops,ImageStat
+          rows=json.loads(Path('/tmp/comparison/report.json').read_text())
+          catalog=json.loads(Path('/tmp/catalog/catalog.json').read_text())
+          report=[]
+          for r in rows:
+              n=str(r['chapter'])
+              if n not in ('41','42','48','appendix') or not r['equal_counts']: continue
+              p=Path(r['original']['path'])
+              if not p.is_file(): continue
+              section=next((s for s in catalog if ('глава-'+n+'/' in s['url'] if n!='appendix' else 'приложение' in s['url'])),None)
+              if not section: continue
+              im=next((i for i in section['images'] if i['order']==r['order']),None)
+              if not im: continue
+              try:
+                  req=urllib.request.Request(im['src'],headers={'User-Agent':'Mozilla/5.0'})
+                  with urllib.request.urlopen(req,timeout=15) as f: data=f.read()
+                  a=Image.open(p).convert('RGB').resize((128,128))
+                  b=Image.open(io.BytesIO(data)).convert('RGB').resize((128,128))
+                  error=sum(ImageStat.Stat(ImageChops.difference(a,b)).mean)/3
+                  item=dict(chapter=n,order=r['order'],path=str(p),source=im['src'],mean_pixel_error=error)
+                  report.append(item)
+                  print('ANCHOR',json.dumps(item,ensure_ascii=False))
+              except Exception as e: print('Unavailable',p,e)
+              time.sleep(1)
+          Path('/tmp/anchors/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('Compared anchors',len(report))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: illustration-content-anchors
+          path: /tmp/anchors/
