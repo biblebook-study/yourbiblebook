@@ -8,6 +8,7 @@ permissions:
   contents: read
 jobs:
   backup:
+    if: github.ref == 'refs/heads/study'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,17 +16,24 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
       - run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin 517c12ed0ba0c2b5f6a1922b3d91b0de01e9d5a2
+          git cat-file -e '517c12ed0ba0c2b5f6a1922b3d91b0de01e9d5a2^{tree}'
           python3 scripts/verify_texts.py
           python3 scripts/verify_assets.py
           mkdir -p /tmp/preserve/site /tmp/preserve/output
           git archive HEAD | tar -x -C /tmp/preserve/site
           cd /tmp/preserve/site
-          rm -rf .github scripts
           test -f index.html
           find . -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/preserve/output/SHA256SUMS.txt
           sha256sum -c /tmp/preserve/output/SHA256SUMS.txt >/dev/null
           zip -qr /tmp/preserve/output/yourbiblebook-study.zip .
           unzip -tq /tmp/preserve/output/yourbiblebook-study.zip
+          mkdir /tmp/preserve/verify
+          unzip -q /tmp/preserve/output/yourbiblebook-study.zip -d /tmp/preserve/verify
+          (cd /tmp/preserve/verify && sha256sum -c /tmp/preserve/output/SHA256SUMS.txt >/dev/null)
+          test ! -e /tmp/preserve/verify/.git
+          test -f /tmp/preserve/verify/RESTORATION_CHECKPOINT.md
           cd "$GITHUB_WORKSPACE"
           git rev-parse HEAD > /tmp/preserve/output/STUDY-COMMIT.txt
           cat > /tmp/preserve/output/RESTORE.txt <<'EOF'
