@@ -1,0 +1,33 @@
+name: Record verified study backup
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/record-verified-study-backup.yml']
+permissions:
+  contents: write
+jobs:
+  record:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 1
+      - run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          s=p.read_text()
+          if '## Проверенная резервная копия без истории Git' not in s:
+              p.write_text(s.rstrip()+'\n\n'+"## Проверенная резервная копия без истории Git — 06.12.2026\n\n- Диагностические artifacts 16006785766 и 16007492876 удалены в run 47699583056; списки обоих исходных запусков пусты. Старые резервные копии сохранены.\n- Run 47700422429 завершился ошибкой: shallow checkout не содержал эталонный commit. Исправление 2c2635b22705e317d8b3a43083d64297a0099b41 загружает только закрепленный эталон для проверок; архивирует HEAD study, включая контрольную точку и сценарии, без .git и bundle.\n- Run 47701784541 success: 309/309 HTML, 0 ошибок текста; 307 HTML и 69 исходных изображений, 0 ошибок проверки ресурсов; ZIP и SHA256 после распаковки проверены. Artifact 16008977877 portable-study-preservation, 24656822 bytes, SHA256 внешнего ZIP 67ce63cf9bf0a963a242725faec42f51046c29104633ccfe8eb289fe11f0de2c, срок до 06.03.2027. Независимая локальная копия не подтверждена.\n- Защита оформления 47701784436, текст 47701784481, публикация 47701783624: success.\n- Следующий этап: оценить поиск в оставшихся 42 SKP, приоритет 40,6.jpg и 47,8-10.jpg. Статус 149/152. Не менять авторские материалы, логотип, слайдер и подтвержденное оформление. Новые диагностические архивы удалять после проверки и записи результатов, резервные копии не удалять.\n")
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record verified study-only backup'
+            git push origin HEAD:refs/heads/study
+          fi
