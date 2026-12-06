@@ -1,0 +1,75 @@
+name: Remove remaining advertising
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/remove-remaining-ads.yml']
+permissions:
+  contents: write
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          from html.parser import HTMLParser
+          from collections import Counter
+          markers=r'by-time\.com\.ua|googlesyndication\.com|betweendigital\.com|google-analytics\.com|mc\.yandex\.ru|yandex_metrika_callbacks'
+          class Scan(HTMLParser):
+              def __init__(self,s):
+                  super().__init__(convert_charrefs=False);self.s=s;self.stack=[];self.spans=[];self.lines=[0]+[m.end() for m in re.finditer('\n',s)]
+              def pos(self):
+                  l,c=self.getpos();return self.lines[l-1]+c
+              def handle_starttag(self,t,attrs):
+                  if t in 'area base br col embed hr img input link meta param source track wbr'.split():return
+                  a=dict(attrs);c=(a.get('class') or '').split()
+                  k='ads' if a.get('id')=='ads' else 'counter' if 'block-type-counters' in c else t if t in ('script','noscript') else ''
+                  self.stack.append((t,self.pos(),k))
+              def handle_startendtag(self,t,a):pass
+              def handle_endtag(self,t):
+                  for i in range(len(self.stack)-1,-1,-1):
+                      if self.stack[i][0]!=t:continue
+                      _,a,k=self.stack[i];del self.stack[i:]
+                      b=self.s.index('>',self.pos())+1
+                      if k in ('ads','counter') or k in ('script','noscript') and re.search(markers,self.s[a:b],re.I):self.spans.append((a,b,k))
+                      break
+          class Visible(HTMLParser):
+              def __init__(self):super().__init__();self.parts=[];self.skip=0
+              def handle_starttag(self,t,a):
+                  if t in ('script','style','noscript'):self.skip+=1
+              def handle_endtag(self,t):
+                  if t in ('script','style','noscript'):self.skip=max(0,self.skip-1)
+              def handle_data(self,d):
+                  if not self.skip:self.parts.append(d)
+          allowed={'По запросу','купить часы Украина','в поисковиках занимает далеко не последнюю позицию','by-time.com.ua'}
+          counts=Counter();planned=[]
+          for p in Path('.').rglob('*.html'):
+              try:s=p.read_bytes().decode('utf-8')
+              except UnicodeDecodeError:continue
+              scan=Scan(s);scan.feed(s);spans=[]
+              for a,b,k in sorted(scan.spans,key=lambda x:(x[0],-x[1])):
+                  if spans and a<spans[-1][1]:
+                      assert b<=spans[-1][1];continue
+                  v=Visible();v.feed(s[a:b])
+                  for part in v.parts:
+                      part=' '.join(part.split())
+                      assert not part or part in allowed,(str(p),k,part)
+                  spans.append((a,b,k));counts[k]+=1
+              new=s
+              for a,b,k in reversed(spans):new=new[:a]+new[b:]
+              assert not re.search(markers+r'|id="ads"',new,re.I),str(p)
+              if new!=s:planned.append((p,new.encode('utf-8')))
+          assert counts['ads']>0 and counts['counter']==306,counts
+          print('VERIFIED',len(planned),'PAGES',dict(counts))
+          for p,b in planned:p.write_bytes(b)
+          PY
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add -- '*.html'
+          if ! git diff --cached --quiet; then
+            git commit -m "Remove verified advertising and tracking only"
+            git push origin HEAD:main
+          fi
