@@ -1,0 +1,51 @@
+name: Remove Setup advertising only
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/remove-setup-only.yml']
+permissions:
+  contents: write
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          python3 - <<'PY'
+          import re,subprocess
+          from pathlib import Path
+          base='517c12ed0ba0c2b5f6a1922b3d91b0de01e9d5a2'
+          paths=subprocess.check_output(['git','ls-tree','-r','--name-only','-z',base]).decode().split('\0')
+          footer=re.compile(rb'<div class="block block-type-siteinfo block-state-readonly">&copy;\s*<a href="http://www\.setup\.ru" target="_blank">[^<]+</a></div>')
+          panel=re.compile(rb'<div class="setup-bottom-panel">\s*<div class="setup-bottom-panel--container">\s*(?:<a\b[^>]*>[^<]*</a>\s*){3}</div>\s*</div>')
+          planned=[];counts=[0,0]
+          for name in paths:
+              if not name.endswith('.html'):continue
+              p=Path(name);old=subprocess.check_output(['git','show',base+':'+name])
+              new=old
+              for i,pat in enumerate((footer,panel)):
+                  def remove(m):
+                      b=m.group()
+                      assert b'http://www.setup.ru' in b if i==0 else b.count(b'http://setup.ru/')==3
+                      if i==1:assert b.count(b'utm_campaign=plashka')==3
+                      return b''
+                  new,n=pat.subn(remove,new);counts[i]+=n
+              assert b'class="setup-bottom-panel"' not in new and b'class="block block-type-siteinfo block-state-readonly"' not in new,name
+              assert p.read_bytes() in (old,new),name
+              if old!=new:planned.append((p,new))
+          assert counts==[306,306],counts
+          for p,new in planned:p.write_bytes(new)
+          for p,new in planned:assert p.read_bytes()==new
+          print('VERIFIED',len(planned),'PAGES; REMOVED',counts,'ONLY EXACT MATCHED BLOCKS')
+          PY
+          git diff --stat
+          git config user.name github-actions
+          git config user.email github-actions@github.com
+          git add -- '*.html'
+          if ! git diff --cached --quiet; then
+            git commit -m "Remove only Setup footer and promotional panel"
+            git push origin HEAD:main
+          fi
