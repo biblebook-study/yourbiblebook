@@ -1,0 +1,66 @@
+name: Compare Jimdo chapter originals
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/compare-jimdo-chapter-originals.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - run: |
+          pip install requests beautifulsoup4 pillow
+          mkdir -p /tmp/jimdo-compare
+          python - <<'PY'
+          import requests, hashlib, io, json
+          from pathlib import Path
+          from PIL import Image, ImageOps
+          from bs4 import BeautifulSoup
+          from urllib.parse import urljoin,urlsplit
+          out=Path('/tmp/jimdo-compare')
+          def hashes(b):
+              with Image.open(io.BytesIO(b)) as im:
+                  im=ImageOps.exif_transpose(im).convert('RGB')
+                  return hashlib.sha256(b).hexdigest(),hashlib.sha256(str(im.size).encode()+im.tobytes()).hexdigest(),hashlib.sha256(im.resize((128,128)).tobytes()).hexdigest(),im.size
+          indexes=[{}, {}, {}]
+          for p in Path('_s/i/u').rglob('*'):
+              if not p.is_file():continue
+              try:
+                  h=hashes(p.read_bytes())
+                  for k in range(3):indexes[k].setdefault(h[k],[]).append(str(p))
+              except Exception:pass
+          rows=[]
+          for chapter in (40,47):
+              page=f'https://yourbiblebook.jimdofree.com/книга-иезекииля/храм-иезекииля-глава-{chapter}/'
+              r=requests.get(page,timeout=40);r.raise_for_status()
+              soup=BeautifulSoup(r.content,'html.parser')
+              seen=set()
+              for img in soup.select('img[src]'):
+                  u=urljoin(page,img['src'])
+                  if urlsplit(u).hostname!='image.jimcdn.com' or u in seen:continue
+                  seen.add(u)
+                  row={'chapter':chapter,'url':u,'attributes':img.attrs};rows.append(row)
+                  try:
+                      r=requests.get(u,timeout=40);r.raise_for_status()
+                      h=hashes(r.content)
+                      row.update(sha256=h[0],dimensions=h[3],exact_bytes=indexes[0].get(h[0],[]),exact_pixels=indexes[1].get(h[1],[]),normalized_pixels=indexes[2].get(h[2],[]),headers={k:v for k,v in r.headers.items() if k.lower() in ('etag','last-modified','content-type','content-length','content-disposition')})
+                      if not any(indexes[k].get(h[k]) for k in range(3)):
+                          (out/f'candidate-{chapter}-{len(rows)}.bin').write_bytes(r.content)
+                  except Exception as e:row['error']=str(e)
+                  print(json.dumps(row,ensure_ascii=False),flush=True)
+          (out/'report.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          print('TOTAL',len(rows),'EXACT_BYTES',sum(bool(x.get('exact_bytes')) for x in rows),'EXACT_PIXELS',sum(bool(x.get('exact_pixels')) for x in rows),'NORMALIZED',sum(bool(x.get('normalized_pixels')) for x in rows),'ERRORS',sum('error' in x for x in rows))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: jimdo-chapter-comparison
+          path: /tmp/jimdo-compare/
