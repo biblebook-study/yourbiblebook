@@ -12,7 +12,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 1
+          persist-credentials: false
       - run: |
           python3 scripts/verify_texts.py
           python3 scripts/verify_assets.py
@@ -26,21 +27,20 @@ jobs:
           zip -qr /tmp/preserve/output/yourbiblebook-study.zip .
           unzip -tq /tmp/preserve/output/yourbiblebook-study.zip
           cd "$GITHUB_WORKSPACE"
-          git bundle create /tmp/preserve/output/yourbiblebook-history.bundle --all
-          git bundle verify /tmp/preserve/output/yourbiblebook-history.bundle
           git rev-parse HEAD > /tmp/preserve/output/STUDY-COMMIT.txt
           cat > /tmp/preserve/output/RESTORE.txt <<'EOF'
           Распакуйте yourbiblebook-study.zip в пустую папку.
           Проверьте SHA256SUMS.txt командой sha256sum -c SHA256SUMS.txt из этой папки.
           Опубликуйте содержимое папки на статическом хостинге, index.html в корне.
           Для локального просмотра: python3 -m http.server 8000
-          Для восстановления истории: git clone yourbiblebook-history.bundle restored-repo
           Известны три отсутствующие иллюстрации: 40,6.jpg, 47,8-10.jpg, Волшебство.jpg.
           Не заменяйте их неподтвержденными изображениями.
           Архив GitHub Actions временный: сохраните комплект независимо от GitHub.
           EOF
           cd /tmp/preserve/output
-          sha256sum yourbiblebook-study.zip yourbiblebook-history.bundle > ARCHIVE-SHA256.txt
+          sha256sum yourbiblebook-study.zip > ARCHIVE-SHA256.txt
+          test ! -e yourbiblebook-history.bundle
+          test ! -d .git
           ls -lh
       - uses: actions/upload-artifact@v4
         with:
