@@ -1,0 +1,48 @@
+name: Record SKP pilot and clean diagnostic artifacts
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/record-skp-pilot-cleanup.yml']
+permissions:
+  contents: write
+  actions: write
+jobs:
+  record:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 1
+      - run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          s=p.read_text()
+          if '## Итог пилота SKP и правило удаления диагностики' not in s:
+              p.write_text(s.rstrip()+'\n\n'+"## Итог пилота SKP и правило удаления диагностики\n\n- Run 47696743646: 1766 вхождений, 579 уникальных SHA256, 1187 повторов. COMPARED 579 PIXEL_MATCHES 0 NORMALIZED_MATCHES 0. Побайтовых совпадений также 0. Визуальный каталог из 10 листов ранее просмотрен; оригиналы не подтверждены. Миниатюры и сравнение с имеющимися файлами не доказывают отсутствие искомых оригиналов.\n- Защита оформления 47696743534, тексты 47696743548, публикация 47696742910: success.\n- По указанию пользователя после завершения проверки и записи результатов удалить только диагностические artifacts embedded-skp-pilot (16006785766) и embedded-skp-comparison (16007492876). Резервные копии сайта не удалять. Факт удаления проверить отдельно.\n- Следующий этап после очистки: оценить целесообразность поиска в остальных 42 архивах, не повторять пилот без новых оснований. Статус 149/152. Авторские тексты, цитаты, логотип, слайдер и подтвержденное оформление не менять.\n")
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record SKP pilot results'
+            git push origin HEAD:refs/heads/study
+          fi
+          git fetch origin study
+          git show origin/study:RESTORATION_CHECKPOINT.md | grep -F '## Итог пилота SKP и правило удаления диагностики'
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for pair in '16006785766 embedded-skp-pilot 47694446361' '16007492876 embedded-skp-comparison 47696743646'; do
+            read -r id name run <<< "$pair"
+            endpoint="repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+            gh api "$endpoint" | jq -e --arg name "$name" --argjson run "$run" '.name == $name and .workflow_run.id == $run and .workflow_run.head_branch == "study"'
+            gh api --method DELETE "$endpoint"
+            code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/$endpoint")
+            test "$code" = 404
+            echo "Verified deleted $id $name"
+          done
