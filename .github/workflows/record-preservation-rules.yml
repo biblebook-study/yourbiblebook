@@ -1,0 +1,33 @@
+name: Record preservation rules
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/record-preservation-rules.yml']
+permissions:
+  contents: write
+jobs:
+  record:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 1
+      - run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          s=p.read_text()
+          if '## Обязательные правила сохранения и результат группы SKP 01' not in s:
+              p.write_text(s.rstrip()+'\n\n'+"## Обязательные правила сохранения и результат группы SKP 01\n\n- Сохранять обе ветки main и study; main не изменять, не удалять, не объединять без разрешения. Работать только в study через Actions.\n- Резервные копии создавать только при обоснованной необходимости и после прямого разрешения пользователя на конкретную копию. Только текущее содержимое study, без истории Git и других веток. Существующие копии сохранять. Автоматический push-триггер portable-study-backup отключен commit 3eb07f14db0efa0c1445cce7f736d488cb9c75e4; ручной запуск требует approved=true и study.\n- Удалять только временную диагностику после проверки и фиксации результатов.\n- Run 47703074919: 6 архивов (2.42, 2.40, 2.36 в SU8/SU2016), 2907 вхождений, 487 уникальных, 2420 повторов, 0 точных совпадений. Run 47703451066: 487 сравнений, 0 pixel и normalized matches. Визуальная проверка не завершена. Artifacts 16010260469 и 16010196502 пока сохранять; срок 7 дней. Следующий этап визуальная проверка, затем фиксация и удаление диагностики. Осталось 36 архивов. Статус 149/152.\n")
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record preservation rules and batch 01 results'
+            git push origin HEAD:refs/heads/study
+          fi
