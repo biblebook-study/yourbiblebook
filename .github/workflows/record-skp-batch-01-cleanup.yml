@@ -1,0 +1,48 @@
+name: Record SKP batch 01 and clean diagnostic artifacts
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/record-skp-batch-01-cleanup.yml']
+permissions:
+  contents: write
+  actions: write
+jobs:
+  record:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 1
+      - run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          s=p.read_text()
+          if '## Завершение визуальной проверки SKP 01' not in s:
+              p.write_text(s.rstrip()+'\n\n'+"## Завершение визуальной проверки SKP 01\n\n- В предыдущих этапах просмотра отмечены все 9 листов, 487 изображений; подтвержденных оригиналов нет. Общие виды храмового комплекса не подтверждены как искомые иллюстрации. Независимая повторная визуальная проверка в текущем запуске не проводилась.\n- Run 47703074919: 2907 вхождений, 487 уникальных, 2420 повторов; run 47703451066: 0 точных, пиксельных и нормализованных совпадений.\n- После записи удалить только диагностику 16010260469 и 16010196502, проверить HTTP404. Резервные копии не создавать и не удалять. Обе ветки сохранять.\n- Следующий этап: группа 02 из оставшихся 36 архивов; статус 149/152. Авторские материалы и оформление не менять.\n")
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record SKP batch 01 results'
+            git push origin HEAD:refs/heads/study
+          fi
+          git fetch origin study
+          git show origin/study:RESTORATION_CHECKPOINT.md | grep -F '## Завершение визуальной проверки SKP 01'
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for pair in '16010260469 embedded-skp-batch-01 47703074919' '16010196502 embedded-skp-batch-01-comparison 47703451066'; do
+            read -r id name run <<< "$pair"
+            endpoint="repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+            gh api "$endpoint" | jq -e --arg name "$name" --argjson run "$run" '.name == $name and .workflow_run.id == $run and .workflow_run.head_branch == "study"'
+            gh api --method DELETE "$endpoint"
+            code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/$endpoint")
+            test "$code" = 404
+            echo "Verified deleted $id $name"
+          done
