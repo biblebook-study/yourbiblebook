@@ -1,0 +1,49 @@
+name: Compare retried model images
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/compare-retried-model-images.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: retried-model-images
+          run-id: 47581015008
+          github-token: ${{ github.token }}
+          path: /tmp/candidates
+      - run: |
+          pip install pillow numpy
+          python3 - <<'PY'
+          import json,hashlib,base64
+          from pathlib import Path
+          from PIL import Image
+          import numpy as np
+          root=Path('/tmp/candidates')
+          local=[]
+          for p in Path('_s/i/u').rglob('*'):
+              if p.is_file():
+                  try:
+                      im=Image.open(p).convert('RGB')
+                      local.append((str(p),np.asarray(im.resize((128,128)),dtype=float),hashlib.sha256(p.read_bytes()).hexdigest()))
+                  except Exception:pass
+          rows=[]
+          for row in json.loads((root/'report.json').read_text()):
+              if 'thumbnail' not in row:continue
+              a=np.asarray(Image.open(root/row['thumbnail']).convert('RGB').resize((128,128)),dtype=float)
+              row['nearest']=sorted((float(np.abs(a-b).mean()),p) for p,b,h in local)[:5]
+              row['exact_bytes']=[p for p,b,h in local if h==row['sha256']]
+              rows.append(row);print(json.dumps(row,ensure_ascii=False))
+          (root/'comparison.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          print('COMPARED',len(rows),'EXACT_BYTES',sum(bool(r['exact_bytes']) for r in rows))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: retried-model-comparison
+          path: /tmp/candidates/
