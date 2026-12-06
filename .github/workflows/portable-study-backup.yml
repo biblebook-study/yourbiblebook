@@ -1,14 +1,17 @@
 name: Portable study backup
 on:
   workflow_dispatch:
-  push:
-    branches: [study]
-    paths: ['.github/workflows/portable-study-backup.yml']
+    inputs:
+      approved:
+        description: 'Explicit owner permission for this backup'
+        required: true
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   backup:
-    if: github.ref == 'refs/heads/study'
+    if: github.ref == 'refs/heads/study' && github.event_name == 'workflow_dispatch' && inputs.approved == true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
