@@ -1,0 +1,107 @@
+name: Audit historical Ben Menashe linked resources
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-ben-menashe-resources.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16046108473
+          run-id: 47789218906
+          github-token: ${{ github.token }}
+          path: /tmp/prior
+      - run: pip install requests beautifulsoup4
+      - name: Inspect previously unchecked resources
+        run: |
+          mkdir -p /tmp/evidence
+          python - <<'PY'
+          import requests,json,re,hashlib,time
+          from pathlib import Path
+          from urllib.parse import urljoin,urlsplit
+          from bs4 import BeautifulSoup
+          files=list(Path('/tmp/prior').rglob('report.json'))
+          assert len(files)==1
+          prior=json.loads(files[0].read_text())
+          assert len(prior['captures'])==10
+          report={'source_artifact':16046108473,'pages':[],'resources':[]}
+          session=requests.Session()
+          queue={}
+          def add(raw,base,stamp,kind,items):
+              if not raw or raw.startswith(('#','data:','javascript:','mailto:')): return
+              u=urljoin(base,raw)
+              if urlsplit(u).scheme not in ('http','https'): return
+              items.append({'url':u,'kind':kind})
+              if kind!='a' or re.search(r'\.(?:jpg|jpeg|png|gif|webp|pdf|zip|skp|docx?|svg|css|js)(?:[?#]|$)',u,re.I):
+                  queue.setdefault((stamp,u),kind)
+          def fetch(stamp,u):
+              with session.get('https://web.archive.org/web/'+stamp+'id_/'+u,timeout=(8,15),stream=True) as r:
+                  data=r.raw.read(4*1024*1024+1,decode_content=True)
+                  return r.status_code,r.url,r.headers.get('Content-Type',''),data[:4*1024*1024],len(data)>4*1024*1024
+          for c in prior['captures']:
+              rec=c['record']; stamp=rec['timestamp']; u=rec['original']; row={'timestamp':stamp,'url':u,'links':[]}
+              try:
+                  status,final,ct,data,truncated=fetch(stamp,u)
+                  row.update(status=status,final=final,truncated=truncated)
+                  Path('/tmp/evidence/page-'+stamp+'.html').write_bytes(data)
+                  soup=BeautifulSoup(data,'html.parser')
+                  for tag,attr in [('a','href'),('link','href'),('script','src'),('iframe','src'),('frame','src'),('object','data'),('embed','src'),('source','src')]:
+                      for node in soup.find_all(tag): add(node.get(attr),u,stamp,tag,row['links'])
+                  for node in soup.find_all(['style','script'])+soup.find_all(style=True):
+                      raw=node.get('style') or node.get_text()
+                      for match in re.findall(r'url\(\s*["\']?([^)"\']+)["\']?\s*\)',raw): add(match,u,stamp,'inline-css',row['links'])
+                      for match in re.findall(r'["\']([^"\'\s]+\.(?:jpg|jpeg|png|gif|pdf|zip|skp|css|js)(?:\?[^"\']*)?)["\']',raw,re.I): add(match,u,stamp,'inline-reference',row['links'])
+              except Exception as e: row['error']=str(e)
+              report['pages'].append(row)
+          report['queued_resources']=len(queue)
+          seen=set()
+          for _ in range(40):
+              pending=[k for k in queue if k not in seen]
+              if not pending: break
+              stamp,u=pending[0];seen.add((stamp,u));row={'timestamp':stamp,'url':u,'kind':queue[(stamp,u)],'links':[]}
+              try:
+                  status,final,ct,data,truncated=fetch(stamp,u)
+                  row.update(status=status,final=final,content_type=ct,bytes=len(data),truncated=truncated,sha256=hashlib.sha256(data).hexdigest())
+                  if status==200:
+                      Path('/tmp/evidence/resource-%03d.bin'%len(seen)).write_bytes(data)
+                      if 'css' in ct or 'javascript' in ct or re.search(r'\.(css|js)(?:\?|$)',u):
+                          raw=data.decode('utf-8','replace')
+                          for match in re.findall(r'url\(\s*["\']?([^)"\']+)["\']?\s*\)',raw): add(match,u,stamp,'css-reference',row['links'])
+                          for match in re.findall(r'["\']([^"\'\s]+\.(?:jpg|jpeg|png|gif|pdf|zip|skp|css|js)(?:\?[^"\']*)?)["\']',raw,re.I): add(match,u,stamp,'resource-reference',row['links'])
+              except Exception as e: row['error']=str(e)
+              report['resources'].append(row)
+          report['remaining']=[{'timestamp':k[0],'url':k[1]} for k in queue if k not in seen]
+          Path('/tmp/evidence/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: historical-ben-menashe-linked-resources
+          path: /tmp/evidence
+          retention-days: 7
+      - name: Record actual audit
+        run: |
+          git fetch origin main study
+          test "$(git rev-parse origin/main)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
+          python - <<'PY'
+          from pathlib import Path
+          import json,os
+          d=json.loads(Path('/tmp/evidence/report.json').read_text())
+          p=Path('RESTORATION_CHECKPOINT.md')
+          p.write_bytes(p.read_bytes()+('\n\n## Дополнительные ресурсы Бен-Менаше — '+os.environ['GITHUB_RUN_ID']+'\n\n- '+json.dumps(d,ensure_ascii=False)+'\n- Лимит 40 загрузок ресурсов, 4 МиБ на ответ. HTML снимки повторно получены только для анализа ранее не проверенных элементов; CDX и img не проверялись повторно. Оригиналы не устанавливались.\n').encode())
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Record historical linked resource audit'
+          git push origin HEAD:refs/heads/study
