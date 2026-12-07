@@ -1,0 +1,34 @@
+name: Record SKP 07 final results
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/record-skp07-final-results.yml']
+permissions:
+  contents: write
+jobs:
+  record:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 1
+      - run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          s=p.read_text()
+          if '## SKP 07 — итог исследования 46 архивов' not in s:
+              p.write_text(s.rstrip()+'\n\n'+"## SKP 07 — итог исследования 46 архивов\n\n- Run 47749835117 success: последние 6 архивов (храм 1.8,1.7 SU8/SU2016, house_plan 1.0, complex_plan 2.06 SU8), 1512 вхождений, 368 уникальных, 1144 повторов, 0 exact local, нет зарегистрированных совпадений исторического SHA1. Run 47750109720 success: 368 сравнений, 0 pixel и normalized matches.\n- Run 47750715526 success: 13 кандидатов, SHA256 и происхождение подтверждены. 0,244,288 complex_plan; 93,270,277,330 house_plan; 56,143 храм 1.8 и 1.7; 195,317 храм 1.7; 214,331 храм 1.8. 0 размер 256x118, 93 и 277 256x113, остальные 256x256. 214,270,288,317 вероятные миниатюры; 143 идентичен SKP06 144. Подлинность отсутствующих иллюстраций не установлена.\n- Все 46 архивов обработаны, 18488 вхождений JPEG/PNG (с повторами), 8 партий сравнения. Метод поиска сигнатур не охватывает все сжатые внутренние структуры. Полнота визуального просмотра независимо не подтверждена; сохранять диагностику SKP04–07, SKP07 artifacts 16029860848,16029033213. Следующий этап: поиск независимых исторических источников и проверка доступности оригинальных файлов без повторения уже исчерпанных запросов. Тексты 47750715370, оформление 47750715322, публикация 47750714837 success. Статус 149/152. main не менять, обе ветки и резервные копии сохранять; новые копии только с разрешения.\n")
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record SKP 07 final results'
+            git push origin HEAD:refs/heads/study
+          fi
+          git fetch origin study
+          git show origin/study:RESTORATION_CHECKPOINT.md | grep -F '## SKP 07 — итог исследования 46 архивов'
