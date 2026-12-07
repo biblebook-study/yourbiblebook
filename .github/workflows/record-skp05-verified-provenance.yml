@@ -1,0 +1,34 @@
+name: Record SKP 05 verified provenance
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/record-skp05-verified-provenance.yml']
+permissions:
+  contents: write
+jobs:
+  record:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 1
+      - run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          s=p.read_text()
+          if '## SKP 05 — подтвержденное происхождение кандидатов' not in s:
+              p.write_text(s.rstrip()+'\n\n'+"## SKP 05 — подтвержденное происхождение кандидатов\n\n- Run 47737541509 success: 6 архивов 2.08,2.06,2.05 SU8/SU2016, 2295 вхождений, 382 уникальных, 1913 повторов, 0 exact local, нет зарегистрированных совпадений исторического SHA1. Run 47738043508 success: 382 сравнений, 0 pixel и normalized matches.\n- Run 47743888841 success: 13 кандидатов, все 256x256, SHA256 и происхождение подтверждены. 41:2.06; 90,162:2.05; 181:2.06; 235,341:2.08; 146:2.06,2.05; 87,258,278,330,367,369: все три версии. 90,181,341 вероятные миниатюры, 87 идентичен SKP04 88. Подлинность отсутствующих иллюстраций не установлена.\n- Полнота визуального просмотра независимо не подтверждена; сохранять диагностику SKP04 и SKP05 (16024885937,16024527856). Исследовано 34/46 архивов, следующие 6 SKP06. Тексты 47743888749, оформление 47743888750, публикация 47743887491 success. Статус 149/152. main не менять, обе ветки и резервные копии сохранять; новые копии только с разрешения.\n")
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record SKP 05 verified provenance'
+            git push origin HEAD:refs/heads/study
+          fi
+          git fetch origin study
+          git show origin/study:RESTORATION_CHECKPOINT.md | grep -F '## SKP 05 — подтвержденное происхождение кандидатов'
