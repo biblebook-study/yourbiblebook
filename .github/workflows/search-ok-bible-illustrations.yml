@@ -1,0 +1,105 @@
+name: Search public Khleb Zhizni historical illustrations
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/search-ok-bible-illustrations.yml']
+permissions:
+  contents: write
+jobs:
+  search:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - run: pip install requests beautifulsoup4
+      - name: Identify original article references and public group links
+        run: |
+          mkdir -p /tmp/ok-search
+          python - <<'PY'
+          import requests,json,re,time
+          from pathlib import Path
+          from bs4 import BeautifulSoup
+          from urllib.parse import unquote,urljoin,urlsplit
+          def norm(s):return re.sub(r'\s+',' ',s).strip()
+          targets=['40,6.jpg','47,8-10.jpg']
+          report={'references':[],'pages':[],'matches':[]}
+          for p in Path('.').rglob('*.html'):
+              if '.git' in p.parts:continue
+              raw=p.read_text(errors='replace')
+              if not any(t in unquote(raw) for t in targets):continue
+              s=BeautifulSoup(raw,'html.parser')
+              for im in s.find_all('img'):
+                  src=unquote(im.get('src',''))
+                  if not any(t in src for t in targets):continue
+                  block=im.find_parent(class_='block-type-info-text') or im.parent.parent
+                  paras=[norm(x.get_text(' ',strip=True)) for x in block.find_all('p')]
+                  report['references'].append({'page':str(p),'src':src,'title':s.title.get_text() if s.title else '', 'context':norm(block.get_text(' ',strip=True))[:1500],'phrases':[x for x in paras if len(x)>=60][:12]})
+          session=requests.Session()
+          session.headers['User-Agent']='RestorationResearch/1.0'
+          root='https://ok.ru/khlebzhiz'
+          queue=[root,root+'/topics',root+'/albums',root+'/photos']
+          seen=set()
+          while queue and len(seen)<24:
+              u=queue.pop(0)
+              if u in seen:continue
+              seen.add(u)
+              row={'url':u}
+              try:
+                  with session.get(u,timeout=(8,18),stream=True) as r:
+                      row.update(status=r.status_code,final=r.url)
+                      if r.status_code in (403,429): 
+                          report['pages'].append(row);break
+                      raw=r.raw.read(3*1024*1024+1,decode_content=True)
+                  s=BeautifulSoup(raw[:3*1024*1024],'html.parser')
+                  row['title']=s.title.get_text() if s.title else ''
+                  row['truncated']=len(raw)>3*1024*1024
+                  visible=norm(s.get_text(' ',strip=True))
+                  row['links']=[]
+                  for a in s.find_all('a',href=True):
+                      v=urljoin(u,a['href']);q=urlsplit(v)
+                      if q.hostname!='ok.ru' or not re.fullmatch(r'/khlebzhiz/(?:topic|album|photo)/[0-9]+',q.path):continue
+                      v='https://ok.ru'+q.path
+                      if v not in row['links']:row['links'].append(v)
+                      if v not in seen and v not in queue:queue.append(v)
+                  for ref in report['references']:
+                      hits=[p[:100] for p in ref['phrases'] if p in visible]
+                      if hits:
+                          report['matches'].append({'url':u,'site_page':ref['page'],'matching_phrases':hits,'images':[{'alt':i.get('alt'),'src':i.get('src')} for i in s.find_all('img') if 'media-photos' in str(i.get('class'))][:20]})
+                  row['image_labels']=[i.get('alt') for i in s.find_all('img') if i.get('alt')][:100]
+              except Exception as e:row['error']=str(e)
+              report['pages'].append(row)
+              time.sleep(1)
+          report['remaining_discovered_links']=len(queue)
+          Path('/tmp/ok-search/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print(json.dumps(report,ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ok-bible-illustration-search
+          path: /tmp/ok-search
+          retention-days: 7
+      - name: Record actual results only
+        run: |
+          git fetch origin main study
+          test "$(git rev-parse origin/main)" = 7995ecf5fbe27c61ba6ed3da6d585ba0f984639e
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          old=p.read_bytes()
+          r=json.loads(Path('/tmp/ok-search/report.json').read_text())
+          marker='## Поиск иллюстраций в группе ХЛЕБ ЖИЗНИ — '+os.environ['GITHUB_RUN_ID']
+          if marker.encode() not in old:
+              p.write_bytes(old+('\n\n'+marker+'\n\n- '+json.dumps(r,ensure_ascii=False)+'\n- Ограниченный публичный поиск, не полный каталог. Изображения не устанавливались. Свидетельства ВОЛШЕБСТВО сохранены.\n').encode())
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record public group illustration search'
+            git push origin HEAD:refs/heads/study
+          fi
