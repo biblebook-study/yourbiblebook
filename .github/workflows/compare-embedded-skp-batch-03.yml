@@ -1,0 +1,69 @@
+name: Compare embedded SKP batch 03
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/compare-embedded-skp-batch-03.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: embedded-skp-batch-03
+          run-id: 47721343372
+          github-token: ${{ github.token }}
+          path: /tmp/candidates
+      - run: |
+          pip install pillow
+          mkdir -p /tmp/result
+          python - <<'PY'
+          from PIL import Image,ImageOps,ImageDraw
+          from pathlib import Path
+          import hashlib,json
+          def features(p):
+              with Image.open(p) as im:
+                  im=im.convert('RGB')
+                  return im.size,hashlib.sha256(im.tobytes()).hexdigest(),hashlib.sha256(im.resize((128,128)).tobytes()).hexdigest()
+          local={}
+          for p in Path('_s/i/u').rglob('*'):
+              if not p.is_file():continue
+              try:
+                  d,h,n=features(p)
+                  local.setdefault(('pixels',d,h),[]).append(str(p))
+                  local.setdefault(('normalized',n),[]).append(str(p))
+              except Exception:pass
+          rows=[]
+          files=sorted(p for p in Path('/tmp/candidates').rglob('*') if p.suffix.lower() in ('.jpg','.png'))
+          for p in files:
+              d,h,n=features(p)
+              rows.append(dict(file=p.name,size=d,pixels=local.get(('pixels',d,h),[]),normalized=local.get(('normalized',n),[])))
+          assert len(rows)==396, len(rows)
+          Path('/tmp/result/report.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          for start in range(0,len(files),60):
+              sheet=Image.new('RGB',(1000,1200),'white')
+              draw=ImageDraw.Draw(sheet)
+              for i,p in enumerate(files[start:start+60]):
+                  with Image.open(p) as im:
+                      im=ImageOps.contain(im.convert('RGB'),(156,96))
+                      x=(i%6)*166;y=(i//6)*120
+                      sheet.paste(im,(x,y))
+                      draw.text((x,y+97),str(start+i)+' '+p.stem[:9],fill='black')
+              sheet.save('/tmp/result/gallery-%03d.jpg'%start,quality=90)
+          print('COMPARED',len(rows),'PIXEL_MATCHES',sum(bool(r['pixels']) for r in rows),'NORMALIZED_MATCHES',sum(bool(r['normalized']) for r in rows))
+          for r in rows:
+              if r['pixels'] or r['normalized']:print(json.dumps(r,ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: embedded-skp-batch-03-comparison
+          path: /tmp/result
+          retention-days: 7
