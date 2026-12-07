@@ -211,3 +211,10 @@
 - CC-MAIN-2017-51: none; файлов в ограниченном списке 0; групп строк не установлено; ошибка: 403 Client Error: Forbidden for url: https://commoncrawl.s3.amazonaws.com/?list-type=2&prefix=cc-index%2Ftable%2Fcc-main%2Fwarc%2Fcrawl%3DCC-MAIN-2017-51%2Fsubset%3Dwarc%2F&max-keys=3.
 - CC-MAIN-2022-49: none; файлов в ограниченном списке 0; групп строк не установлено; ошибка: 403 Client Error: Forbidden for url: https://commoncrawl.s3.amazonaws.com/?list-type=2&prefix=cc-index%2Ftable%2Fcc-main%2Fwarc%2Fcrawl%3DCC-MAIN-2022-49%2Fsubset%3Dwarc%2F&max-keys=3.
 - Отсутствие трех оригиналов не доказано. Следующий этап: определить подходящие файлы и группы строк по диапазонам ключей и выполнить ограниченный поиск точных URL. Диагностику сохранить. Статус 149/152. main, сайт, авторские материалы, логотип, слайдер и резервные копии не менять.
+
+## Проверка HTTPS-списков Parquet
+
+- Run 47756077473: отчет artifact 16032275157 повторно прочитан и проверен: 2 HTTP403, 0 байт, 0 просканированных записей.
+- https://data.commoncrawl.org/crawl-data/CC-MAIN-2017-51/cc-index-table.paths.gz: HTTP 200; байт 2879; путей Parquet 900; ошибка нет.
+- https://data.commoncrawl.org/crawl-data/CC-MAIN-2022-49/cc-index-table.paths.gz: HTTP 200; байт 2884; путей Parquet 900; ошибка нет.
+- Проверены предполагаемые HTTPS-адреса списков, не S3 ListObjects и не CDX. Строки URL не сканировались; отсутствие оригиналов не доказано. Диагностику сохранить. Статус 149/152; main, сайт, авторские материалы, оформление и резервные копии не менять.
