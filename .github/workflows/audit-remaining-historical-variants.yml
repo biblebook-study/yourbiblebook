@@ -1,0 +1,78 @@
+name: Audit remaining historical variants
+on:
+  push:
+    branches: [study]
+    paths: [.github/workflows/audit-remaining-historical-variants.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16046616848
+          run-id: 47791291643
+          github-token: ${{ github.token }}
+          path: /tmp/prior
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16046722189
+          run-id: 47789863487
+          github-token: ${{ github.token }}
+          path: /tmp/older
+      - run: |
+          mkdir -p /tmp/evidence
+          python - <<'PY'
+          import json,pathlib,urllib.request,urllib.error,hashlib,concurrent.futures,base64
+          from urllib.parse import urlsplit
+          d=json.loads(next(pathlib.Path('/tmp/prior').rglob('report.json')).read_text())
+          old=json.loads(next(pathlib.Path('/tmp/older').rglob('report.json')).read_text())
+          seen={(x.get('timestamp'),x.get('url')) for x in d['downloads']+old['resources']}
+          queue=[]
+          for x in d['classification']:
+              if x['category'] not in ('unclassified; retained','previously retrieved URL; historical variants not excluded','candidate resource'): continue
+              for t in x['dates']:
+                  if (t,x['url']) not in seen: queue.append((t,x['url']))
+          def fetch(item):
+              i,(t,u)=item
+              out=dict(timestamp=t,url=u)
+              try:
+                  req=urllib.request.Request('https://web.archive.org/web/'+t+'id_/'+u,headers={'User-Agent':'Historical preservation audit'})
+                  with urllib.request.urlopen(req,timeout=25) as f:
+                      b=f.read(4194305)
+                      out.update(status=f.status,final=f.url,content_type=f.headers.get('Content-Type'),truncated=len(b)>4194304)
+                  if not out['truncated']:
+                      out.update(bytes=len(b),sha256=hashlib.sha256(b).hexdigest(),sha1_base32=base64.b32encode(hashlib.sha1(b).digest()).decode())
+                      name='resource-%03d.bin'%i
+                      pathlib.Path('/tmp/evidence',name).write_bytes(b)
+                      out['file']=name
+              except urllib.error.HTTPError as e: out['status']=e.code
+              except Exception as e: out['error']=str(e)
+              return out
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              results=list(pool.map(fetch,enumerate(queue)))
+          report=dict(source=16046616848,requested=len(queue),results=results,excluded_platform_and_external=True)
+          pathlib.Path('/tmp/evidence/report.json').write_text(json.dumps(report,ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: remaining-historical-variants
+          path: /tmp/evidence
+          retention-days: 7
+      - run: |
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
+          printf '\n## Проверка исторических вариантов — %s\n\n- ' "$GITHUB_RUN_ID" >> RESTORATION_CHECKPOINT.md
+          cat /tmp/evidence/report.json >> RESTORATION_CHECKPOINT.md
+          printf '\n\nПроверены ранее не запрошенные пары даты и адреса выбранных категорий. Служебные ресурсы исключены. Оригинальность изображений требует отдельной проверки.\n' >> RESTORATION_CHECKPOINT.md
+          git add -- RESTORATION_CHECKPOINT.md
+          test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Record historical variant audit'
+          git push origin HEAD:refs/heads/study
