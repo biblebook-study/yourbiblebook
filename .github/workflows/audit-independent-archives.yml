@@ -1,0 +1,57 @@
+name: Audit independent historical archives
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-independent-archives.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - run: |
+          mkdir -p /tmp/archive-audit
+          python - <<'PY'
+          import requests,json,time
+          from pathlib import Path
+          from urllib.parse import quote
+          paths=['e2/5db416bcda11e38efd91e7c45aa83f/-/40,6.jpg','af/f1aa58be4411e3815032d0c45aa83f/-/47,8-10.jpg','d5/6d253af82811e5b15c8180bcc7380a/-/Волшебство.jpg']
+          urls=['http://'+host+prefix+p for p in paths for host,prefix in [('yourbiblebook.ru','/_s/i/u/'),('www.yourbiblebook.ru','/_s/i/u/'),('i.yourbiblebook.ru','/u/')]]
+          rows=[]
+          def query(source,endpoint,params):
+              row=dict(source=source,endpoint=endpoint,params=params)
+              try:
+                  r=requests.get(endpoint,params=params,timeout=20)
+                  row['status']=r.status_code
+                  if r.status_code==200:
+                      row['body']=r.text
+                  elif r.status_code==404 and source=='commoncrawl' and 'No Captures found' in r.text:
+                      row['body']=r.text
+                      row['no_captures']=True
+                  else:row['error']=r.text[:300]
+              except requests.RequestException as e:row['error']=str(e)
+              rows.append(row)
+              print(json.dumps({k:v for k,v in row.items() if k!='body'},ensure_ascii=False),flush=True)
+              time.sleep(1)
+          for u in urls+['http://yourbiblebook.ru/','http://www.yourbiblebook.ru/']:
+              query('arquivo','https://arquivo.pt/textsearch',dict(versionHistory=u,maxItems=50))
+          try:
+              r=requests.get('https://index.commoncrawl.org/collinfo.json',timeout=30)
+              r.raise_for_status()
+              indexes=[x for x in r.json() if x['id'].startswith(('CC-MAIN-2016-','CC-MAIN-2018-','CC-MAIN-2022-'))]
+              indexes=[next(x for x in indexes if x['id'].startswith('CC-MAIN-'+y+'-')) for y in ['2016','2018','2022']]
+              for x in indexes:
+                  for u in urls:
+                      query('commoncrawl',x['cdx-api'],dict(url=u,output='json'))
+          except Exception as e:rows.append(dict(source='commoncrawl-catalog',error=str(e)))
+          Path('/tmp/archive-audit/report.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          print('REQUESTS',len(rows),'ERRORS',sum('error' in x for x in rows))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: independent-archive-diagnostic
+          path: /tmp/archive-audit
+          retention-days: 7
