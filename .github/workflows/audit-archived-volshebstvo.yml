@@ -1,0 +1,33 @@
+name: Audit archived Volshebstvo image references
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-archived-volshebstvo.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          pip install beautifulsoup4 requests
+          python - <<'PY'
+          import requests,json
+          from bs4 import BeautifulSoup
+          from urllib.parse import urljoin
+          errors=[]
+          for stamp in ['20160905110108','20161105060133','20170216214102','20170216214319','20181005233205']:
+              original='http://yourbiblebook.ru:80/volshebstvo'+('?' if stamp=='20170216214319' else '')
+              try:
+                  r=requests.get('https://web.archive.org/web/'+stamp+'id_/'+original,timeout=(15,60))
+                  r.raise_for_status()
+                  soup=BeautifulSoup(r.content,'html.parser')
+                  if not soup.find('html') or 'волшебств' not in soup.get_text().lower():raise ValueError('Unverified HTML')
+                  imgs=[dict(attrs=dict(t.attrs)) for t in soup.find_all('img')]
+                  styles=[str(t) for t in soup.find_all(style=True) if 'url(' in t['style']]
+                  print(json.dumps(dict(stamp=stamp,final_url=r.url,images=imgs,background_elements=styles),ensure_ascii=False),flush=True)
+              except Exception as e:
+                  errors.append(stamp);print(json.dumps(dict(stamp=stamp,error=str(e))))
+          if errors:raise RuntimeError('Incomplete archived HTML audit: '+str(errors))
+          PY
