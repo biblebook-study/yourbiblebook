@@ -1,0 +1,52 @@
+name: Compare Wayback index records
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/compare-wayback-index-records.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wayback-all-years-diagnostic
+          run-id: 47731277197
+          github-token: ${{ github.token }}
+          path: /tmp/all
+      - uses: actions/download-artifact@v4
+        with:
+          name: wayback-missing-prefix-diagnostic
+          run-id: 47731447556
+          github-token: ${{ github.token }}
+          path: /tmp/retry
+      - run: |
+          python - <<'PY'
+          import json,re,unicodedata
+          from pathlib import Path
+          from urllib.parse import unquote,urlsplit
+          from collections import Counter
+          def load(folder,url,mode):
+              p=Path(folder)
+              report=json.loads((p/'report.json').read_text())
+              i=next(i for i,r in enumerate(report) if r['url']==url and r['mode']==mode)
+              assert not report[i]['error']
+              rows=json.loads((p/f'cdx-{i:02}.json').read_text())
+              assert len(rows)==report[i]['records']
+              return rows
+          a=load('/tmp/all','www.yourbiblebook.ru','prefix')
+          b=load('/tmp/retry','yourbiblebook.ru/','prefix')
+          c=load('/tmp/all','i.yourbiblebook.ru','prefix')
+          sa,sb,sc=map(lambda rows:set(map(tuple,rows)),(a,b,c))
+          union=sa|sb|sc
+          print(json.dumps(dict(www=len(sa),bare=len(sb),image=len(sc),www_only=len(sa-sb),bare_only=len(sb-sa),union=len(union),years=dict(Counter(r[0][:4] for r in union))),ensure_ascii=False))
+          for r in sorted(union):
+              path=unicodedata.normalize('NFC',unquote(urlsplit(r[1]).path)).lower()
+              name=path.rsplit('/',1)[-1]
+              if re.search(r'40[ ,_.-]+0?6(?![0-9])|47[ ,_.-]+0?8[ ,_.-]+10(?![0-9])|волшебств|volshebstv|volshebstvo',name) or r[4]=='UPO4C47SLNHE2M57LN7W65HUVJ2SXS5K':
+                  print('CANDIDATE',json.dumps(r,ensure_ascii=False))
+          PY
