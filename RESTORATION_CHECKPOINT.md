@@ -741,3 +741,9 @@ main: 709bcf396aa87a9a509173d02de23b39bda52cbf; study до добавления 
 - 16042712747: сохранён: полный отчёт не продублирован
 
 Запросы удаления выполнены для: 16084381524. Фактическое отсутствие проверять через API. Остальные архивы сохранены.
+
+## Пилот доменного столбца 2017 — 47896247057
+
+{"key": "cc-index/table/cc-main/warc/crawl=CC-MAIN-2017-51/subset=warc/part-00150-359cad32-a6b7-4cd6-b336-561119771c13.c000.gz.parquet", "group": 0, "rows_scanned": 1440100, "matches": 0, "budget_bytes": 33554432, "budget_requests": 24, "schema": ["url_surtkey", "url", "url_host_name", "url_host_tld", "url_host_2nd_last_part", "url_host_3rd_last_part", "url_host_4th_last_part", "url_host_5th_last_part", "url_host_registry_suffix", "url_host_registered_domain", "url_host_private_suffix", "url_host_private_domain", "url_protocol", "url_port", "url_path", "url_query", "fetch_time", "fetch_status", "content_digest", "content_mime_type", "content_mime_detected", "warc_filename", "warc_record_offset", "warc_record_length", "warc_segment"], "compressed_column_bytes": 323233, "null_hosts": 0, "matched_hosts": [], "requests": 2, "bytes": 388769}
+
+Источник 16031857372. Только группа 0 файла 00150, ранее проверялись лишь метаданные. WARC и полные URL не читались. При ошибке результат не считать отрицательным. Отсутствие оригиналов не доказано. Статус 150/152. Диагностику сохранить.
