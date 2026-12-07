@@ -1,0 +1,75 @@
+name: Retry failed historical requests sequentially
+on:
+  push:
+    branches: [study]
+    paths: [.github/workflows/retry-failed-historical-requests.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16052949595
+          run-id: 47806172056
+          github-token: ${{ github.token }}
+          path: /tmp/prior
+      - run: |
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
+          mkdir -p /tmp/evidence
+          python - <<'PY'
+          import json,pathlib,hashlib,urllib.request,urllib.error,time,collections,base64
+          p=next(pathlib.Path('/tmp/prior').rglob('report.json'))
+          d=json.loads(p.read_text())
+          verified=[]
+          for x in d['results']:
+              if x.get('file'):
+                  b=(p.parent/x['file']).read_bytes()
+                  assert hashlib.sha256(b).hexdigest()==x['sha256']
+                  verified.append(x['file'])
+          failed=[x for x in d['results'] if x.get('error') and not x.get('status')]
+          assert len(failed)==85
+          report=dict(source=16052949595,verified_files=len(verified),prior_errors=dict(collections.Counter(x['error'] for x in failed)),results=[])
+          for i,x in enumerate(failed):
+              t,u=x['timestamp'],x['url']
+              out=dict(timestamp=t,url=u)
+              try:
+                  req=urllib.request.Request('https://web.archive.org/web/'+t+'id_/'+u,headers={'User-Agent':'Historical preservation audit'})
+                  with urllib.request.urlopen(req,timeout=60) as f:
+                      b=f.read(4194305)
+                      out.update(status=f.status,final=f.url,content_type=f.headers.get('Content-Type'),truncated=len(b)>4194304)
+                  if not out['truncated']:
+                      out.update(bytes=len(b),sha256=hashlib.sha256(b).hexdigest(),sha1_base32=base64.b32encode(hashlib.sha1(b).digest()).decode())
+                      name='retry-%03d.bin'%i
+                      pathlib.Path('/tmp/evidence',name).write_bytes(b)
+                      out['file']=name
+              except urllib.error.HTTPError as e: out['status']=e.code
+              except Exception as e: out['error']=str(e)
+              report['results'].append(out)
+              pathlib.Path('/tmp/evidence/report.json').write_text(json.dumps(report,ensure_ascii=False))
+              time.sleep(2)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sequential-historical-retry
+          path: /tmp/evidence
+          retention-days: 7
+      - run: |
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
+          printf '\n## Проверка архива 16052949595 и повтор ошибок — %s\n\n- ' "$GITHUB_RUN_ID" >> RESTORATION_CHECKPOINT.md
+          cat /tmp/evidence/report.json >> RESTORATION_CHECKPOINT.md
+          printf '\n\nПроверены SHA-256 сохранённых файлов. Повторены только 85 запросов без HTTP-статуса, последовательно, тайм-аут операций 60 секунд, пауза 2 секунды. Успешные запросы и HTTP 404 не повторялись.\n' >> RESTORATION_CHECKPOINT.md
+          git add -- RESTORATION_CHECKPOINT.md
+          test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Record sequential retry and archive verification'
+          git push origin HEAD:refs/heads/study
