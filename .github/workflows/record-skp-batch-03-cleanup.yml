@@ -1,0 +1,52 @@
+name: Record SKP batch 03 and clean diagnostic artifacts
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/record-skp-batch-03-cleanup.yml']
+permissions:
+  contents: write
+  actions: write
+jobs:
+  record:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 1
+      - run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          s=p.read_text()
+          if '## Завершение исследования SKP 03 и очистка' not in s:
+              p.write_text(s.rstrip()+'\n\n'+"## Завершение исследования SKP 03 и очистка\n\n- Повторный просмотр семи листов каталога SKP 03 завершен по последовательным проверкам в чате: 396/396 изображений. Подтвержденных оригиналов нет; отсутствие оригиналов в иных источниках не доказано. Автоматические проверки и происхождение кандидатов зафиксированы выше.\n- После записи удалить исключительно временные artifacts 16017307495 и 16018036964 с проверкой имени, исходного run и ветки study; повторно проверить HTTP404. Резервные копии и обе ветки сохранять.\n- Следующий этап SKP 04, осталось 24 из 46 архивов. Статус 149/152. Авторские тексты, цитаты, логотип, слайдер и подтвержденное оформление не менять.\n")
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record SKP batch 03 results'
+            git push origin HEAD:refs/heads/study
+          fi
+          git fetch origin study
+          git show origin/study:RESTORATION_CHECKPOINT.md | grep -F '## Завершение исследования SKP 03 и очистка'
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for pair in '16017307495 embedded-skp-batch-03 47721343372' '16018036964 embedded-skp-batch-03-comparison 47721733727'; do
+            read -r id name run <<< "$pair"
+            endpoint="repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+            gh api "$endpoint" | jq -e --arg name "$name" --argjson run "$run" '.name == $name and .workflow_run.id == $run and .workflow_run.head_branch == "study"'
+            gh api --method DELETE "$endpoint"
+            for attempt in 1 2 3 4 5 6; do
+              code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/$endpoint")
+              if [ "$code" = 404 ]; then break; fi
+              sleep 5
+            done
+            test "$code" = 404
+            echo "Verified deleted $id $name"
+          done
