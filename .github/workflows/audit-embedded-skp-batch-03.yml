@@ -1,0 +1,101 @@
+name: Audit embedded SKP batch 03
+on:
+  workflow_dispatch:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-embedded-skp-batch-03.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y p7zip-full
+          pip install requests beautifulsoup4 pillow
+          mkdir -p /tmp/skp-audit
+          python - <<'PY'
+          import requests, subprocess, hashlib, json, re, io, struct, base64
+          from pathlib import Path
+          from urllib.parse import urljoin,urlsplit
+          from bs4 import BeautifulSoup
+          from PIL import Image
+          out=Path('/tmp/skp-audit')
+          root='https://yehezkeel.narod.ru/index/downloads/0-4'
+          r=requests.get(root,timeout=40);r.raise_for_status()
+          links=list(dict.fromkeys(urljoin(root,a['href']) for a in BeautifulSoup(r.content,'html.parser').select('a[href]') if re.search(r'\.7z$',a['href'],re.I)))
+          local={}
+          for p in Path('_s/i/u').rglob('*'):
+              if p.is_file():local.setdefault(hashlib.sha256(p.read_bytes()).hexdigest(),[]).append(str(p))
+          rows=[]
+          remaining=[u for u in links if not re.search(r'ezekiels_temple_(2\.41|1\.6)_',u)]
+          if len(links)!=46 or len(remaining)!=42:raise RuntimeError('Archive catalog changed; review required')
+          selected=remaining[12:18]
+          previous={'ezekiels_temple_'+v+'_'+f+'.7z' for v in ('2.42','2.40','2.36','2.35','2.33','2.30') for f in ('su8','su2016')}
+          if {urlsplit(u).path.rsplit('/',1)[-1] for u in remaining[:12]}!=previous:raise RuntimeError('Previous batch order changed; review required')
+          for i,u in enumerate(selected):
+              row={'url':u,'models':[]};rows.append(row)
+              p=out/'temp.7z'
+              try:
+                  with requests.get(u,stream=True,timeout=(15,45)) as r:
+                      r.raise_for_status()
+                      n=0
+                      with p.open('wb') as f:
+                          for chunk in r.iter_content(65536):
+                              n+=len(chunk)
+                              if n>100*1024*1024:raise ValueError('archive limit')
+                              f.write(chunk)
+                  listing=subprocess.run(['7z','l','-slt','--',str(p)],capture_output=True,check=True,timeout=60).stdout.decode('utf-8','replace')
+                  for block in listing.split('\n\n'):
+                      fields=dict(s.split(' = ',1) for s in block.splitlines() if ' = ' in s)
+                      name=fields.get('Path','')
+                      if not name.lower().endswith('.skp'):continue
+                      m={'name':name,'images':[]};row['models'].append(m)
+                      size=int(fields.get('Size','0'))
+                      if not 0<size<=300*1024*1024:raise ValueError('model size limit')
+                      b=subprocess.run(['7z','x','-so','-spd','--',str(p),name],capture_output=True,check=True,timeout=120).stdout
+                      if len(b)!=size:raise ValueError('model size mismatch')
+                      m['bytes']=len(b)
+                      for sig,fmt in [(b'\xff\xd8\xff','JPEG'),(b'\x89PNG\r\n\x1a\n','PNG')]:
+                          for match in re.finditer(re.escape(sig),b):
+                              start=match.start()
+                              if fmt=='JPEG':
+                                  end=b.find(b'\xff\xd9',start+3,min(len(b),start+20*1024*1024))
+                                  if end<0:continue
+                                  end+=2
+                              else:
+                                  end=b.find(b'IEND\xaeB\x60\x82',start+8,min(len(b),start+20*1024*1024))
+                                  if end<0:continue
+                                  end+=8
+                              data=b[start:end]
+                              try:
+                                  with Image.open(io.BytesIO(data)) as im:
+                                      if im.format!=fmt:continue
+                                      dims=im.size
+                                      im.verify()
+                                  with Image.open(io.BytesIO(data)) as im:im.load()
+                              except Exception:continue
+                              h=hashlib.sha256(data).hexdigest()
+                              if base64.b32encode(hashlib.sha1(data).digest()).decode()=='UPO4C47SLNHE2M57LN7W65HUVJ2SXS5K':print('HISTORICAL_DIGEST_MATCH',h,u,name,start,flush=True)
+                              m['images'].append({'offset':start,'format':fmt,'dimensions':dims,'sha256':h,'exact_local':local.get(h,[])})
+                              if h not in local:(out/(h+('.jpg' if fmt=='JPEG' else '.png'))).write_bytes(data)
+              except Exception as e:row['error']=str(e)
+              finally:p.unlink(missing_ok=True)
+              print(json.dumps(row,ensure_ascii=False),flush=True)
+              (out/'report.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2))
+          print('SELECTED',len(selected),'MODELS',sum(len(r['models']) for r in rows),'IMAGES',sum(len(m['images']) for r in rows for m in r['models']))
+          if len(selected)!=6 or any('error' in r or not r['models'] for r in rows):raise RuntimeError('Incomplete batch')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: embedded-skp-batch-03
+          path: /tmp/skp-audit/
+          retention-days: 7
