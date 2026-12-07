@@ -1,0 +1,120 @@
+name: Complete historical album evidence
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/complete-ok-album.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16044626503
+          run-id: 47785065026
+          github-token: ${{ github.token }}
+          path: /tmp/prior
+      - run: pip install requests beautifulsoup4 pillow
+      - name: Inspect remaining evidence
+        run: |
+          mkdir -p /tmp/result
+          python - <<'PY'
+          import json,requests,hashlib,io,time,re
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          from bs4 import BeautifulSoup
+          from PIL import Image
+          prior=json.loads(next(Path('/tmp/prior').rglob('report.json')).read_text())
+          seen={p['url'] for p in prior['pages']}
+          old={i['url'] for i in prior['images']}
+          target='https://ok.ru/khlebzhiz/album/52495980953763/816067477923'
+          queue=sorted(set(prior['remaining_links'])-seen,key=lambda u:u!=target)
+          assert len(queue)==15
+          candidates={}
+          for p in prior['pages']:
+              for im in p.get('photos',[]):
+                  for k in ['src','data-src','data-original']:
+                      if im.get(k) and im[k] not in old:candidates[im[k]]={'alt':im.get('alt'),'page':p['url'],'kind':'remaining'}
+          assert len(candidates)==10
+          report={'pages':[],'images':[],'previous_pages_excluded':len(seen),'previous_images_excluded':len(old)}
+          s=requests.Session();s.headers['User-Agent']='RestorationResearch/1.0'
+          def allowed(u):
+              h=urlsplit(u).hostname or ''
+              return u.startswith('https://') and any(h==d or h.endswith('.'+d) for d in ['okcdn.ru','mycdn.me'])
+          for u in queue:
+              row={'url':u}
+              try:
+                  with s.get(u,timeout=(8,20),stream=True) as r:
+                      row.update(status=r.status_code,final=r.url)
+                      if r.status_code in (403,429):report['pages'].append(row);break
+                      r.raise_for_status();raw=r.raw.read(4*1024*1024+1,decode_content=True)
+                  row['truncated']=len(raw)>4*1024*1024
+                  soup=BeautifulSoup(raw[:4*1024*1024],'html.parser')
+                  row['title']=soup.title.get_text() if soup.title else ''
+                  row['dates']=[str(t)[:600] for t in soup.find_all(['time','meta']) if t.name=='time' or re.search('published|created|date',str(t.get('property',''))+' '+str(t.get('name','')),re.I)][:40]
+                  row['text']=re.sub(r'\s+',' ',soup.get_text(' ',strip=True))[:6000]
+                  row['metadata']=[]
+                  for t in soup.find_all(['img','meta','a']):
+                      attrs=t.attrs
+                      if t.name=='meta' and 'image' in str(attrs.get('property','')):keys=['content']
+                      elif t.name=='img' and (u==target or re.search('photo|иезекиил|храм',str(attrs),re.I)):keys=['src','data-src','data-original']
+                      elif t.name=='a' and u==target and 'download' in str(attrs).lower():keys=['href']
+                      else:continue
+                      for k in keys:
+                          v=attrs.get(k,'')
+                          if isinstance(v,str) and allowed(v):
+                              row['metadata'].append({'tag':t.name,'attr':k,'url':v,'alt':attrs.get('alt'),'width':attrs.get('width'),'height':attrs.get('height')})
+                              if u==target and v not in old and v not in candidates and len([x for x in candidates.values() if x['kind']=='target'])<12:
+                                  candidates[v]={'page':u,'alt':attrs.get('alt'),'kind':'target'}
+              except Exception as e:row['error']=str(e)
+              report['pages'].append(row);time.sleep(1)
+          out=Path('/tmp/result')
+          for i,(u,meta) in enumerate(candidates.items()):
+              row={'url':u,**meta}
+              try:
+                  if not allowed(u):raise ValueError('unexpected host')
+                  with s.get(u,timeout=(8,15),stream=True,allow_redirects=False) as r:
+                      row['status']=r.status_code;r.raise_for_status();data=r.raw.read(8*1024*1024+1,decode_content=True)
+                  if len(data)>8*1024*1024:raise ValueError('size limit')
+                  im=Image.open(io.BytesIO(data));im.verify()
+                  ext={'JPEG':'jpg','PNG':'png','WEBP':'webp','GIF':'gif'}.get(im.format,'bin')
+                  name=f'photo-{i:02d}.{ext}';(out/name).write_bytes(data)
+                  row.update(file=name,width=im.width,height=im.height,format=im.format,sha1=hashlib.sha1(data).hexdigest(),sha256=hashlib.sha256(data).hexdigest())
+              except Exception as e:row['error']=str(e)
+              report['images'].append(row)
+          (out/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print('pages',len(report['pages']),'images',len(report['images']))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: remaining-album-evidence
+          path: /tmp/result
+          retention-days: 7
+      - name: Record actual evidence
+        run: |
+          git fetch origin main study
+          test "$(git rev-parse origin/main)" = 7995ecf5fbe27c61ba6ed3da6d585ba0f984639e
+          python - <<'PY'
+          import os,json
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md');old=p.read_bytes()
+          marker='## Завершение исследования фотоальбома — '+os.environ['GITHUB_RUN_ID']
+          if marker.encode() not in old:
+              r=json.loads(Path('/tmp/result/report.json').read_text())
+              p.write_bytes(old+('\n\n'+marker+'\n\n- '+json.dumps(r,ensure_ascii=False)+'\n- Максимальное доступное разрешение не доказывает исходное разрешение. Изображения не устанавливались.\n').encode())
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record remaining album evidence'
+            git push origin HEAD:refs/heads/study
+          fi
