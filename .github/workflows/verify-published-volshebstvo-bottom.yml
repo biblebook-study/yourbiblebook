@@ -1,0 +1,70 @@
+name: Verify published Volshebstvo bottom
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/verify-published-volshebstvo-bottom.yml']
+permissions:
+  contents: write
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - run: pip install playwright
+      - run: python -m playwright install --with-deps chromium
+      - name: Verify live page and capture screenshot
+        run: |
+          mkdir -p /tmp/evidence
+          python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          from pathlib import Path
+          import hashlib,json
+          url='https://biblebook-study.github.io/yourbiblebook/volshebstvo.html'
+          report={}
+          try:
+              with sync_playwright() as p:
+                  browser=p.chromium.launch()
+                  page=browser.new_page(viewport={'width':1280,'height':900})
+                  response=page.goto(url,wait_until='domcontentloaded',timeout=45000)
+                  report['page_status']=response.status
+                  img=page.locator('.block-type-info-text img[src*="6d253af82811e5b15c8180bcc7380a"]')
+                  assert img.count()==1
+                  img.scroll_into_view_if_needed()
+                  page.wait_for_function("(el) => el.complete && el.naturalWidth > 0",arg=img.element_handle(),timeout=15000)
+                  report.update(img.evaluate("""el => ({width:el.naturalWidth,height:el.naturalHeight,visible:!!(el.offsetWidth && el.offsetHeight),lastParagraph:el.parentElement===el.closest('.block-type-info-text').lastElementChild,url:el.currentSrc})"""))
+                  response=page.request.get(report['url'])
+                  report['image_status']=response.status
+                  report['sha256']=hashlib.sha256(response.body()).hexdigest()
+                  page.screenshot(path='/tmp/evidence/article-bottom.png')
+                  report['verified']=report['page_status']==200 and report['image_status']==200 and report['width']==604 and report['height']==453 and report['visible'] and report['lastParagraph'] and report['sha256']=='cb4a543de8bf29ab3528b506233c0776549b29cfeca9c1580865f530e8a40dec'
+                  browser.close()
+          except Exception as e:
+              report['error']=str(e)
+              report['verified']=False
+          Path('/tmp/evidence/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print(report)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: published-volshebstvo-bottom
+          path: /tmp/evidence
+          retention-days: 7
+      - name: Record actual verification
+        run: |
+          git fetch origin main study
+          test "$(git rev-parse origin/main)" = 7995ecf5fbe27c61ba6ed3da6d585ba0f984639e
+          python - <<'PY'
+          from pathlib import Path
+          import os
+          p=Path('RESTORATION_CHECKPOINT.md')
+          p.write_bytes(p.read_bytes()+('\n\n## Проверка опубликованной иллюстрации — '+os.environ['GITHUB_RUN_ID']+'\n\n- Публикация 47788249749 завершилась успешно. Фактическая браузерная проверка: '+Path('/tmp/evidence/report.json').read_text()+'\n').encode())
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Record published illustration browser verification'
+          git push origin HEAD:refs/heads/study
