@@ -1,0 +1,107 @@
+name: Audit bounded Parquet URL Index
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-parquet-url-index.yml']
+permissions:
+  contents: write
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - name: Install reader
+        run: python -m pip install pyarrow requests
+      - name: Bounded public index probe
+        run: |
+          mkdir -p /tmp/parquet-audit
+          python - <<'PY'
+          import requests, json, io, re, urllib.parse
+          import pyarrow.parquet as pq
+          from pathlib import Path
+          base='https://data.commoncrawl.org/'
+          budget=24*1024*1024
+          used=0
+          calls=0
+          rows=[]
+          targets=['u/e2/5db416bcda11e38efd91e7c45aa83f/-/40,6.jpg','u/af/f1aa58be4411e3815032d0c45aa83f/-/47,8-10.jpg','u/d5/6d253af82811e5b15c8180bcc7380a/-/Волшебство.jpg']
+          hosts=['i.yourbiblebook.ru','www.yourbiblebook.ru','yourbiblebook.ru']
+          def get(url,limit,headers=None):
+              global used,calls
+              if calls>=40 or used+limit>budget: raise RuntimeError('budget limit')
+              calls+=1
+              with requests.get(url,headers=headers,stream=True,timeout=(8,15)) as r:
+                  r.raise_for_status()
+                  if headers and r.status_code!=206: raise RuntimeError('range not honored')
+                  chunks=[]
+                  n=0
+                  for chunk in r.iter_content(16384):
+                      used+=len(chunk);n+=len(chunk)
+                      if n>limit or used>budget: raise RuntimeError('response limit')
+                      chunks.append(chunk)
+                  return b''.join(chunks),dict(r.headers)
+          for crawl in ['CC-MAIN-2017-51','CC-MAIN-2022-49']:
+              row={'crawl':crawl,'matches':[],'coverage':'none'}
+              try:
+                  prefix='cc-index/table/cc-main/warc/crawl='+crawl+'/subset=warc/'
+                  url='https://commoncrawl.s3.amazonaws.com/?'+urllib.parse.urlencode({'list-type':'2','prefix':prefix,'max-keys':3})
+                  data,_=get(url,65536)
+                  import xml.etree.ElementTree as ET
+                  root=ET.fromstring(data)
+                  keys=[x.text for x in root.findall('.//{*}Key') if x.text.endswith('.parquet')]
+                  row['listed_keys']=keys
+                  if not keys: raise RuntimeError('no parquet keys in limited listing')
+                  key=keys[0]
+                  tail,h=get(base+key,8,{'Range':'bytes=-8'})
+                  if len(tail)!=8 or tail[-4:]!=b'PAR1': raise RuntimeError('invalid parquet trailer')
+                  size=int(h['Content-Range'].split('/')[-1])
+                  length=int.from_bytes(tail[:4],'little')
+                  row.update(file_size=size,footer_size=length)
+                  if length>4*1024*1024: raise RuntimeError('footer exceeds limit')
+                  footer,_=get(base+key,length+8,{'Range':f'bytes={size-length-8}-{size-1}'})
+                  meta=pq.read_metadata(io.BytesIO(b'PAR1'+footer))
+                  row['schema']=meta.schema.names
+                  row['row_groups']=meta.num_row_groups
+                  row['coverage']='one file footer only'
+                  if 'url_host_name' in meta.schema.names:
+                      col=meta.schema.names.index('url_host_name')
+                      row['host_ranges']=[{'group':i,'min':str(s.min),'max':str(s.max)} for i in range(meta.num_row_groups) if (s:=meta.row_group(i).column(col).statistics) and s.has_min_max]
+                  row['note']='Metadata probe only; no URL rows scanned, no absence conclusion.'
+              except Exception as e: row['error']=str(e)
+              rows.append(row)
+          report={'rows':rows,'targets':targets,'hosts':hosts,'bytes':used,'requests':calls,'limit_bytes':budget,'limit_requests':40}
+          Path('/tmp/parquet-audit/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print(json.dumps(report,ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bounded-parquet-index-diagnostic
+          path: /tmp/parquet-audit/report.json
+          retention-days: 7
+      - name: Record actual scope and findings
+        run: |
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          r=json.loads(Path('/tmp/parquet-audit/report.json').read_text())
+          p=Path('RESTORATION_CHECKPOINT.md')
+          marker='## Ограниченная диагностика Parquet URL Index'
+          note=f"\n\n{marker}\n\n- Run {os.environ['GITHUB_RUN_ID']}: публичный S3/HTTPS, без платных сервисов и повторов CDX. Запросов {r['requests']}, получено {r['bytes']} байт. Проверка доступности списка и метаданных одного Parquet на индекс; строки URL не сканировались.\n"
+          for x in r['rows']:
+              note+=f"- {x['crawl']}: {x['coverage']}; файлов в ограниченном списке {len(x.get('listed_keys',[]))}; групп строк {x.get('row_groups','не установлено')}; ошибка: {x.get('error','нет')}.\n"
+          note+='- Отсутствие трех оригиналов не доказано. Следующий этап: определить подходящие файлы и группы строк по диапазонам ключей и выполнить ограниченный поиск точных URL. Диагностику сохранить. Статус 149/152. main, сайт, авторские материалы, логотип, слайдер и резервные копии не менять.\n'
+          s=p.read_text()
+          if marker not in s:p.write_text(s.rstrip()+note)
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record bounded Parquet index probe'
+            git push origin HEAD:refs/heads/study
+          fi
