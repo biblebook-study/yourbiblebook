@@ -1,0 +1,60 @@
+name: Safe diagnostic cleanup
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/cleanup-reviewed-diagnostics.yml']
+permissions:
+  contents: write
+  actions: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16087525130
+          run-id: 47878735994
+          github-token: ${{ github.token }}
+          path: /tmp/candidate
+      - name: Verify redundant report and record decision
+        run: |
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          s=p.read_text()
+          files=[x for x in Path('/tmp/candidate').rglob('*') if x.is_file()]
+          assert len(files)==1 and files[0].name=='report.json'
+          r=json.loads(files[0].read_text())
+          assert r['group']==3 and 'part-00192-' in r['key']
+          assert r['rows_scanned']==1730100 and r['matches']==[] and r['targets']==[] and not r.get('error')
+          summary={k:v for k,v in r.items() if k!='matches'}
+          summary['domain_matches']=0
+          assert json.dumps(summary,ensure_ascii=False) in s
+          p.write_text(s.rstrip()+'\n\n## Очистка проверенной диагностики\n\nАрхив 16087525130: единственный report.json, полностью продублирован в контрольной точке, совпадений и уникальных исторических данных нет. Разрешено удалить. Остальные архивы сохраняются до проверки.\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- RESTORATION_CHECKPOINT.md
+          git commit -m 'Record verified redundant artifact before deletion'
+          git push origin HEAD:refs/heads/study
+      - name: Delete only reviewed artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method DELETE repos/biblebook-study/yourbiblebook/actions/artifacts/16087525130
+          gh api repos/biblebook-study/yourbiblebook/actions/runs/47878735994/artifacts > /tmp/after.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          assert not any(x['id']==16087525130 for x in json.loads(Path('/tmp/after.json').read_text())['artifacts'])
+          p=Path('RESTORATION_CHECKPOINT.md')
+          p.write_text(p.read_text()+'\nУдаление 16087525130 подтверждено повторным запросом списка архивов. Остальные материалы не удалялись.\n')
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          git commit -m 'Record confirmed diagnostic deletion'
+          git push origin HEAD:refs/heads/study
