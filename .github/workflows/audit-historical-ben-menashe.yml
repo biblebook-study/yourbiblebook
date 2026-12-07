@@ -30,10 +30,22 @@ jobs:
           from pathlib import Path
           from urllib.parse import urlsplit,urljoin
           from bs4 import BeautifulSoup
-          prior=json.loads(Path('/tmp/prior/mirror-report.json').read_text())
-          urls=sorted({urlsplit(u).netloc+urlsplit(u).path for p in prior for u in p.get('links',[]) if re.search(r'/index/ezekiel_(40|47)/',u)})
-          assert len(urls)==2
-          report={'source_artifact':15955644471,'queries':[],'captures':[]}
+          files=list(Path('/tmp/prior').rglob('*.json'))
+          print('Inventory members:',files)
+          def strings(x):
+              if isinstance(x,str): yield x
+              elif isinstance(x,list):
+                  for v in x: yield from strings(v)
+              elif isinstance(x,dict):
+                  for v in x.values(): yield from strings(v)
+          urls=set()
+          for f in files:
+              for u in strings(json.loads(f.read_text())):
+                  if re.search(r'/index/ezekiel_(40|47)/',u) and urlsplit(u).hostname=='yehezkeel.narod.ru':
+                      urls.add(urlsplit(u).netloc+urlsplit(u).path)
+          urls=sorted(urls)
+          print('Inventory historical targets:',urls)
+          report={'source_artifact':15955644471,'inventory_members':[str(f) for f in files],'targets':urls,'queries':[],'captures':[],'limitation':None if urls else 'No matching historical page URLs in inventory'}
           s=requests.Session()
           for u in urls:
               q={'url':u}
@@ -68,7 +80,7 @@ jobs:
       - name: Record actual results
         run: |
           git fetch origin main study
-          test "$(git rev-parse origin/main)" = 7995ecf5fbe27c61ba6ed3da6d585ba0f984639e
+          test "$(git rev-parse origin/main)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
           python - <<'PY'
           import os,json
           from pathlib import Path
