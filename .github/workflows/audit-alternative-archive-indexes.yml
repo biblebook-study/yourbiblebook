@@ -1,0 +1,64 @@
+name: Verify retry archive and inspect alternative archive indexes
+on:
+  push:
+    branches: [study]
+    paths: [.github/workflows/audit-alternative-archive-indexes.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16063036511
+          run-id: 47822390733
+          github-token: ${{ github.token }}
+          path: /tmp/prior
+      - run: |
+          mkdir -p /tmp/evidence
+          python - <<'PY'
+          import pathlib,json,hashlib,collections,urllib.request,urllib.error,urllib.parse,time
+          p=next(pathlib.Path('/tmp/prior').rglob('report.json'))
+          d=json.loads(p.read_text())
+          files=[x for x in d['results'] if x.get('file')]
+          assert len(files)==17
+          for x in files: assert hashlib.sha256((p.parent/x['file']).read_bytes()).hexdigest()==x['sha256']
+          report=dict(source=16063036511,verified_files=len(files),errors=dict(collections.Counter(x['error'] for x in d['results'] if x.get('error'))),queries=[])
+          # Search independent archive catalogues, not previously queried Wayback or Common Crawl endpoints.
+          targets=['http://i.yourbiblebook.ru/u/e2/5db416bcda11e38efd91e7c45aa83f/-/40,6.jpg','http://i.yourbiblebook.ru/u/af/f1aa58be4411e3815032d0c45aa83f/-/47,8-10.jpg','http://yourbiblebook.ru/khram-iezekiilya-40.html','http://yourbiblebook.ru/khram-iezekiilya-glava-47.html']
+          for i,u in enumerate(targets):
+              q='https://arquivo.pt/wayback/timemap/json/'+u
+              x=dict(url=q,target=u)
+              try:
+                  with urllib.request.urlopen(q,timeout=45) as f:
+                      b=f.read(2097153)
+                      x.update(status=f.status,bytes=len(b),truncated=len(b)>2097152,sha256=hashlib.sha256(b).hexdigest())
+                      pathlib.Path('/tmp/evidence',f'timemap-{i}.txt').write_bytes(b)
+                      x['preview']=b[:2000].decode('utf-8','replace')
+              except urllib.error.HTTPError as e: x['status']=e.code
+              except Exception as e: x['error']=str(e)
+              report['queries'].append(x)
+              time.sleep(2)
+          pathlib.Path('/tmp/evidence/report.json').write_text(json.dumps(report,ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alternative-archive-index-evidence
+          path: /tmp/evidence
+          retention-days: 7
+      - run: |
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
+          printf '\n## Проверка архива 16063036511 и альтернативный индекс — %s\n\n- ' "$GITHUB_RUN_ID" >> RESTORATION_CHECKPOINT.md
+          cat /tmp/evidence/report.json >> RESTORATION_CHECKPOINT.md
+          printf '\n\nЛокальная проверка ZIP: CRC без ошибок, SHA256 c6ca52b14f881c15557d9789689aaa605b8888d5ba80a67732fc3686388e491c. Arquivo.pt ранее проверялся; здесь отдельный интерфейс Memento TimeMap, не независимая коллекция. Ошибки не доказывают отсутствие оригиналов.\n' >> RESTORATION_CHECKPOINT.md
+          git add -- RESTORATION_CHECKPOINT.md
+          test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Record verified retry archive and alternative index'
+          git push origin HEAD:refs/heads/study
