@@ -1,0 +1,89 @@
+name: Classify remaining historical resources and preserve evidence
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/classify-ben-menashe-remaining.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16046722189
+          run-id: 47789863487
+          github-token: ${{ github.token }}
+          path: /tmp/prior
+      - run: pip install requests pillow
+      - run: |
+          mkdir -p /tmp/evidence
+          python - <<'PY'
+          import json,re,hashlib,io,requests
+          from pathlib import Path
+          from urllib.parse import urlsplit,unquote
+          from PIL import Image
+          files=list(Path('/tmp/prior').rglob('report.json'))
+          assert len(files)==1
+          d=json.loads(files[0].read_text())
+          done={x['url'] for x in d['resources'] if x.get('status')==200 and not x.get('truncated')}
+          groups={}
+          for x in d['remaining']: groups.setdefault(x['url'],[]).append(x['timestamp'])
+          out={'source':16046722189,'remaining_pairs':len(d['remaining']),'unique_urls':len(groups),'classification':[],'downloads':[]}
+          for u,dates in groups.items():
+              p=urlsplit(u); path=unquote(p.path)
+              if u in done: cat='previously retrieved URL; historical variants not excluded'
+              elif p.hostname in ('yehezkeel.narod.ru',) and path.startswith('/.s/'): cat='platform asset'
+              elif p.hostname in ('fonts.googleapis.com','www.google.com','mc.yandex.ru','s204.ucoz.net','ucounter.ucoz.net'): cat='external service'
+              elif re.search(r'\.(jpg|jpeg|png|gif|webp|svg|pdf|zip|skp|docx?|css|js)$',path,re.I): cat='candidate resource'
+              else: cat='unclassified; retained'
+              out['classification'].append({'url':u,'dates':sorted(set(dates)),'category':cat})
+          for x in [x for x in out['classification'] if x['category']=='candidate resource'][:20]:
+              u=x['url']; stamp=x['dates'][-1]; row={'url':u,'timestamp':stamp}
+              try:
+                  with requests.get('https://web.archive.org/web/'+stamp+'id_/'+u,timeout=(8,15),stream=True) as r:
+                      b=r.raw.read(4*1024*1024+1,decode_content=True)
+                      row.update(status=r.status_code,final=r.url,content_type=r.headers.get('Content-Type'),truncated=len(b)>4*1024*1024)
+                  if row['status']==200 and not row['truncated']:
+                      row.update(bytes=len(b),sha256=hashlib.sha256(b).hexdigest())
+                      name='candidate-%03d.bin'%len(out['downloads'])
+                      Path('/tmp/evidence',name).write_bytes(b);row['file']=name
+                      try:
+                          im=Image.open(io.BytesIO(b));im.verify()
+                          row['image']={'format':im.format,'size':im.size}
+                      except Exception: pass
+              except Exception as e: row['error']=str(e)
+              out['downloads'].append(row)
+          Path('/tmp/evidence/report.json').write_text(json.dumps(out,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: classified-historical-resources
+          path: /tmp/evidence
+          retention-days: 7
+      - run: |
+          git fetch origin main study
+          test "$(git rev-parse origin/main)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          old=p.read_bytes()
+          rule='## Правило удаления ненужных диагностических материалов'
+          if rule.encode() not in old:
+              old+= ('\n\n'+rule+'\n\nНенужные диагностические материалы удалять после проверки содержимого и фиксации существенных результатов. Сохранять резервные копии, уникальные исторические свидетельства и материалы, необходимые для дальнейшего поиска. Фиксировать идентификаторы и основания удаления. При сомнении сохранять.\n').encode()
+          d=json.loads(Path('/tmp/evidence/report.json').read_text())
+          p.write_bytes(old+('\n\n## Классификация оставшихся ресурсов — '+os.environ['GITHUB_RUN_ID']+'\n\n- '+json.dumps(d,ensure_ascii=False)+'\n- Не более 20 уникальных адресов, одна дата на адрес; остальные варианты не считаются проверенными. Удаление архивов не выполнялось: необходимость и зависимости требуют отдельной проверки.\n').encode())
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Record diagnostic cleanup rule and resource classification'
+          git push origin HEAD:refs/heads/study
