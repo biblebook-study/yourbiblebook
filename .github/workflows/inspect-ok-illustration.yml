@@ -1,0 +1,102 @@
+name: Inspect public Volshebstvo illustration candidates
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/inspect-ok-illustration.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16043676659
+          run-id: 47783632805
+          github-token: ${{ github.token }}
+          path: /tmp/prior-ok
+      - run: python -m pip install requests beautifulsoup4 pillow
+      - name: Inspect public article images without installation
+        run: |
+          mkdir -p /tmp/ok-images
+          python - <<'PY'
+          import requests,json,hashlib,io,re
+          from bs4 import BeautifulSoup
+          from PIL import Image
+          from pathlib import Path
+          from urllib.parse import urlsplit,urljoin
+          prior=json.loads(next(Path('/tmp/prior-ok').rglob('report.json')).read_text())
+          assert len(prior)==5 and all(x['status']==200 for x in prior)
+          url='https://ok.ru/khlebzhiz/topic/65009920830371'
+          out=Path('/tmp/ok-images')
+          report={'url':url,'prior_verified':True,'candidates':[]}
+          try:
+              with requests.get(url,timeout=(8,20),stream=True,headers={'User-Agent':'RestorationResearch/1.0'}) as r:
+                  report['status']=r.status_code
+                  r.raise_for_status()
+                  raw=r.raw.read(4*1024*1024+1,decode_content=True)
+              report['truncated']=len(raw)>4*1024*1024
+              soup=BeautifulSoup(raw[:4*1024*1024],'html.parser')
+              report['title']=soup.title.get_text() if soup.title else ''
+              candidates={}
+              for tag in soup.find_all(['meta','img']):
+                  if tag.name=='meta' and tag.get('property') not in ['og:image','og:image:url','og:image:secure_url'] and tag.get('name')!='twitter:image':continue
+                  for attr in (['content'] if tag.name=='meta' else ['src','data-src','data-original']):
+                      value=tag.get(attr)
+                      if not value:continue
+                      u=urljoin(url,value)
+                      h=urlsplit(u).hostname or ''
+                      if urlsplit(u).scheme!='https' or not any(h==d or h.endswith('.'+d) for d in ['okcdn.ru','mycdn.me']):continue
+                      candidates.setdefault(u,[]).append({'tag':tag.name,'attribute':attr,'property':tag.get('property'),'alt':tag.get('alt'),'context':str(tag.parent.get('class',''))[:200]})
+              report['unique_candidates']=len(candidates)
+              for i,(u,context) in enumerate(list(candidates.items())[:12]):
+                  row={'url':u,'context':context}
+                  try:
+                      with requests.get(u,timeout=(8,15),stream=True,allow_redirects=False) as r:
+                          row.update(status=r.status_code,content_type=r.headers.get('Content-Type'))
+                          if r.status_code==200:
+                              data=r.raw.read(4*1024*1024+1,decode_content=True)
+                              if len(data)>4*1024*1024:raise ValueError('image limit')
+                              im=Image.open(io.BytesIO(data)); im.verify()
+                              row.update(format=im.format,width=im.width,height=im.height,bytes=len(data),sha1=hashlib.sha1(data).hexdigest(),sha256=hashlib.sha256(data).hexdigest())
+                              name=f'candidate-{i:02d}.'+{'JPEG':'jpg','PNG':'png','WEBP':'webp','GIF':'gif'}.get(im.format,'bin')
+                              (out/name).write_bytes(data);row['file']=name
+                  except Exception as e:row['error']=str(e)
+                  report['candidates'].append(row)
+          except Exception as e:report['error']=str(e)
+          (out/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print(json.dumps(report,ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ok-volshebstvo-candidates
+          path: /tmp/ok-images
+          retention-days: 7
+      - name: Record diagnostic only
+        run: |
+          git fetch origin main study
+          test "$(git rev-parse origin/main)" = 7995ecf5fbe27c61ba6ed3da6d585ba0f984639e
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          r=json.loads(Path('/tmp/ok-images/report.json').read_text())
+          marker='## Кандидаты иллюстрации ВОЛШЕБСТВО — '+os.environ['GITHUB_RUN_ID']
+          old=p.read_text()
+          if marker not in old:
+              p.write_text(old+'\n\n'+marker+'\n\n- '+json.dumps(r,ensure_ascii=False)+'\n- Только диагностические кандидаты; принадлежность оригиналу не доказана. Ничего не устанавливать до подтверждения.\n')
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record OK illustration candidates'
+            git push origin HEAD:refs/heads/study
+          fi
