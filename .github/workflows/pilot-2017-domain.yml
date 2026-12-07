@@ -1,0 +1,101 @@
+name: Pilot 2017 domain column
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/pilot-2017-domain.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  pilot:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16031857372
+          run-id: 47756324048
+          github-token: ${{ github.token }}
+          path: /tmp/prior
+      - run: pip install pyarrow requests
+      - name: Scan one previously unscanned domain column
+        run: |
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
+          mkdir -p /tmp/evidence
+          python - <<'PY'
+          import io,json,requests
+          import pyarrow.parquet as pq
+          import pyarrow.compute as pc
+          from pathlib import Path
+          prior=json.loads(next(Path('/tmp/prior').rglob('report.json')).read_text())
+          row=next(x for x in prior['rows'] if '2017-51' in x['key'] and 'part-00150-' in x['key'])
+          key,size=row['key'],row['size']
+          class Remote(io.RawIOBase):
+              def __init__(self): self.pos=0; self.used=0; self.calls=0
+              def readable(self): return True
+              def seekable(self): return True
+              def tell(self): return self.pos
+              def seek(self,offset,whence=0):
+                  self.pos=offset if whence==0 else self.pos+offset if whence==1 else size+offset
+                  return self.pos
+              def read(self,n=-1):
+                  n=min(size-self.pos,n if n>=0 else size-self.pos)
+                  if n<=0:return b''
+                  if self.used+n>32*1024*1024 or self.calls>=24:raise ValueError('range budget exceeded')
+                  start=self.pos; end=start+n-1; self.calls+=1
+                  with requests.get('https://data.commoncrawl.org/'+key,headers={'Range':f'bytes={start}-{end}'},timeout=(10,45),stream=True) as resp:
+                      if resp.status_code!=206 or resp.headers.get('Content-Range')!=f'bytes {start}-{end}/{size}':raise ValueError('invalid range response')
+                      data=resp.raw.read(n+1)
+                  self.used+=len(data)
+                  if len(data)!=n:raise ValueError('range length mismatch')
+                  self.pos+=n;return data
+          remote=Remote()
+          report={'key':key,'group':0,'rows_scanned':0,'matches':None,'budget_bytes':33554432,'budget_requests':24}
+          try:
+              pf=pq.ParquetFile(remote)
+              report['schema']=pf.schema.names
+              col='url_host_name'
+              if col not in pf.schema.names:raise ValueError('domain column unavailable')
+              report['compressed_column_bytes']=pf.metadata.row_group(0).column(pf.schema.names.index(col)).total_compressed_size
+              t=pf.read_row_group(0,columns=[col],use_threads=False)
+              hosts=pc.utf8_lower(t[col])
+              hosts=pc.replace_substring_regex(hosts,pattern=r'\.$',replacement='')
+              mask=pc.or_(pc.equal(hosts,'yourbiblebook.ru'),pc.ends_with(hosts,'.yourbiblebook.ru'))
+              matches=pc.filter(hosts,pc.fill_null(mask,False))
+              report.update(rows_scanned=t.num_rows,matches=len(matches),null_hosts=t[col].null_count,matched_hosts=pc.unique(matches).to_pylist())
+              assert t.num_rows==pf.metadata.row_group(0).num_rows
+          except Exception as e:report['error']=repr(e)
+          report.update(requests=remote.calls,bytes=remote.used)
+          Path('/tmp/evidence/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print(json.dumps(report,ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pilot-2017-domain-evidence
+          path: /tmp/evidence/report.json
+          retention-days: 7
+      - name: Record actual pilot result
+        run: |
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          r=json.loads(Path('/tmp/evidence/report.json').read_text())
+          p=Path('RESTORATION_CHECKPOINT.md')
+          marker='## Пилот доменного столбца 2017 — '+os.environ['GITHUB_RUN_ID']
+          s=p.read_text()
+          if marker not in s:
+              p.write_text(s.rstrip()+'\n\n'+marker+'\n\n'+json.dumps(r,ensure_ascii=False)+'\n\nИсточник 16031857372. Только группа 0 файла 00150, ранее проверялись лишь метаданные. WARC и полные URL не читались. При ошибке результат не считать отрицательным. Отсутствие оригиналов не доказано. Статус 150/152. Диагностику сохранить.\n')
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record bounded 2017 domain pilot'
+            git push origin HEAD:refs/heads/study
+          fi
