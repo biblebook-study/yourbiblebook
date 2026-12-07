@@ -1,0 +1,131 @@
+name: Audit second sixty new Parquet footers
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-parquet-sixty-second.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16032456023
+          run-id: 47756077473
+          github-token: ${{ github.token }}
+          path: /tmp/manifests
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16031857372
+          run-id: 47756324048
+          github-token: ${{ github.token }}
+          path: /tmp/previous
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16082763586
+          run-id: 47873579324
+          github-token: ${{ github.token }}
+          path: /tmp/latest
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16084966630
+          run-id: 47873966368
+          github-token: ${{ github.token }}
+          path: /tmp/sixty
+      - run: python -m pip install pyarrow requests
+      - name: Probe sixty previously unexamined footers
+        run: |
+          mkdir -p /tmp/footer-audit
+          python - <<'PY'
+          import json,io,requests
+          import pyarrow.parquet as pq
+          from pathlib import Path
+          rows=[]; counts={}; used=0; calls=0
+          def fetch(key,range_,limit):
+              global used,calls
+              if calls>=120 or used+limit>24*1024*1024: raise ValueError('budget')
+              calls+=1
+              with requests.get('https://data.commoncrawl.org/'+key,headers={'Range':range_},stream=True,timeout=(8,15)) as r:
+                  r.raise_for_status()
+                  if r.status_code!=206: raise ValueError('range not honored')
+                  data=r.raw.read(limit+1); used+=len(data)
+                  if len(data)!=limit: raise ValueError('unexpected range length')
+                  return data,r.headers['Content-Range']
+          for crawl in ['CC-MAIN-2022-49']:
+              paths=next(Path('/tmp/manifests').rglob(crawl+'.txt')).read_text().splitlines()
+              keys=sorted(set(k for k in paths if '/subset=warc/' in k and k.endswith('.parquet')))
+              counts[crawl]={'all':len(paths),'unique':len(set(paths)),'warc':len(keys)}
+              if not keys: continue
+              latest=json.loads(next(Path('/tmp/latest').rglob('report.json')).read_text())
+              excluded={x['key'] for x in latest['rows']+latest['previous']['rows']}
+              excluded.update(keys[i] for i in [12,35,58,81,104,127,173,196,219,242,265,288])
+              sixty=json.loads(next(Path('/tmp/sixty').rglob('report.json')).read_text())
+              excluded.update(x['key'] for x in sixty['rows'])
+              assert len(set(keys)&excluded)==105
+              selected=[k for k in keys if k not in excluded][:60]
+              assert len(selected)==60
+              for key in selected:
+                  row={'crawl':crawl,'key':key}
+                  try:
+                      tail,cr=fetch(key,'bytes=-8',8)
+                      if tail[-4:]!=b'PAR1': raise ValueError('invalid magic')
+                      size=int(cr.split('/')[-1]); n=int.from_bytes(tail[:4],'little')
+                      if n>4*1024*1024-8 or n+8>size: raise ValueError('footer limit')
+                      footer,_=fetch(key,f'bytes={size-n-8}-{size-1}',n+8)
+                      m=pq.read_metadata(io.BytesIO(b'PAR1'+footer))
+                      row.update(size=size,footer_bytes=n,row_groups=m.num_row_groups,schema=m.schema.names,ranges=[])
+                      for i in range(m.num_row_groups):
+                          for j,name in enumerate(m.schema.names):
+                              if name not in ['url_surtkey','url_host_name','url']: continue
+                              s=m.row_group(i).column(j).statistics
+                              if s and s.has_min_max:
+                                  row['ranges'].append({'group':i,'column':name,'min':str(s.min),'max':str(s.max)})
+                  except Exception as e: row['error']=str(e)
+                  rows.append(row)
+          previous=json.loads(next(Path('/tmp/previous').rglob('report.json')).read_text())
+          def classify(row):
+              stats={v['group']:v for v in row.get('ranges',[]) if v['column']=='url_surtkey'}
+              return {'key':row['key'],'candidate':[i for i,v in stats.items() if v['min']<'ru,yourbiblebool' and v['max']>='ru,yourbiblebook'],'unknown':[i for i in range(row.get('row_groups',0)) if i not in stats],'error':row.get('error')}
+          classifications=[classify(x) for x in previous['rows']+latest['rows']+sixty['rows']+rows]
+          print(json.dumps(classifications))
+          report={'excluded_keys':sorted(set(keys)&excluded),'classifications':classifications,'previous':previous,'counts':counts,'rows':rows,'requests':calls,'bytes':used,'url_rows_scanned':0}
+          Path('/tmp/footer-audit/report.json').write_text(json.dumps(report,indent=2))
+          print(json.dumps({**report,'rows':[{k:v for k,v in x.items() if k!='ranges'} for x in rows]},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: second-sixty-parquet-footer-diagnostic
+          path: /tmp/footer-audit/report.json
+          retention-days: 7
+      - name: Record actual results
+        run: |
+          python - <<'PY'
+          import json,os
+          from pathlib import Path
+          r=json.loads(Path('/tmp/footer-audit/report.json').read_text())
+          p=Path('RESTORATION_CHECKPOINT.md')
+          marker='## Проверка следующих 60 файлов Parquet WARC'
+          note=f"\n\n{marker}\n\n- Run {os.environ['GITHUB_RUN_ID']}; исходный artifact 16032456023. Состав списков: {r['counts']}. Запросов {r['requests']}, байт {r['bytes']}.\n"
+          for x in r['rows']:
+              note+=f"- {x['key']}: групп {x.get('row_groups',0)}, диапазонов статистики {len(x.get('ranges',[]))}, ошибка {x.get('error','нет')}.\n"
+          note+=f"- Классификация диапазонов (включая предыдущую выборку): {r['classifications']}. Не предполагается глобальная сортировка файлов.\n"
+          note+='- Проверены только метаданные выборки, строки URL не сканировались. Отсутствие оригиналов не доказано. Диагностику сохранить. Статус 150/152. main, сайт, авторские материалы, оформление и резервные копии не менять.\n'
+          s=p.read_text()
+          if marker not in s:p.write_text(s.rstrip()+note)
+          PY
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record bounded Parquet batch probe'
+            git push origin HEAD:refs/heads/study
+          fi
