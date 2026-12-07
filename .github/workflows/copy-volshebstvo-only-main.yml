@@ -1,0 +1,42 @@
+name: Copy only authorized illustration to main
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/copy-volshebstvo-only-main.yml']
+permissions:
+  contents: write
+jobs:
+  copy:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          git fetch origin main study
+          python - <<'PY'
+          import subprocess,hashlib
+          from pathlib import Path
+          p='_s/i/u/d5/6d253af82811e5b15c8180bcc7380a/-/Волшебство.jpg'
+          data=subprocess.check_output(['git','show','origin/study:'+p])
+          assert hashlib.sha256(data).hexdigest()=='cb4a543de8bf29ab3528b506233c0776549b29cfeca9c1580865f530e8a40dec'
+          assert hashlib.sha1(data).hexdigest()=='6a70778f5189a316c41c4e6f98a3d5940176e460'
+          subprocess.run(['git','switch','-c','copy-only-main','origin/main'],check=True)
+          dest=Path(p)
+          assert not dest.exists() or dest.read_bytes()==data
+          dest.parent.mkdir(parents=True,exist_ok=True)
+          dest.write_bytes(data)
+          subprocess.run(['git','add','--',p],check=True)
+          changed=subprocess.check_output(['git','diff','--cached','--name-only','-z']).decode().split('\0')
+          assert changed in ([p,''],[''])
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if ! git diff --cached --quiet; then
+            git commit -m 'Copy only authorized historical Volshebstvo JPEG'
+            git push origin HEAD:refs/heads/main
+          fi
+          git fetch origin main study
+          git show 'origin/main:_s/i/u/d5/6d253af82811e5b15c8180bcc7380a/-/Волшебство.jpg' | sha256sum | grep -F cb4a543de8bf29ab3528b506233c0776549b29cfeca9c1580865f530e8a40dec
