@@ -1,0 +1,34 @@
+name: Record SKP batch 02 results
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/record-skp-batch-02-results.yml']
+permissions:
+  contents: write
+jobs:
+  record:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 1
+      - run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          s=p.read_text()
+          if '## Результаты исследования SKP 02' not in s:
+              p.write_text(s.rstrip()+'\n\n'+"## Результаты исследования SKP 02\n\n- Run 47712602702: версии 2.35, 2.33, 2.30 SU8/SU2016, 6 архивов, 2819 вхождений, 449 уникальных, 2370 повторов, 0 точных совпадений. Run 47712773301: 449 сравнений, 0 pixel и normalized matches.\n- По предыдущим этапам просмотрены 8 листов, 449 изображений. Run 47718664136 установил происхождение кандидатов 55,119,184,186,274,299,377,439,443 из SKP. Первые смещения 2011/1895 для 55,184,274 указывают на вероятные миниатюры, не доказательство. Оригиналы сайта не подтверждены. Историческая идентичность не установлена.\n- Диагностику 16013108594 и 16013833952 пока сохранять до окончательной проверки исторических сведений; не удалять резервные копии и не создавать новые без разрешения. Обе ветки сохранять.\n- Защита оформления 47718664011, тексты 47718664023, публикация 47718663356: success. Исследовано 16/46 архивов, осталось 30. Статус 149/152. Следующий этап: проверить доступные исторические метаданные искомых файлов против кандидатов, затем решение об очистке.\n")
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record SKP batch 02 results'
+            git push origin HEAD:refs/heads/study
+          fi
+          git fetch origin study
+          git show origin/study:RESTORATION_CHECKPOINT.md | grep -F '## Результаты исследования SKP 02'
