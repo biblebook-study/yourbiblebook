@@ -1,0 +1,127 @@
+name: Inspect historical Khleb Zhizni album
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/inspect-ok-historical-album.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16044297142
+          run-id: 47784672170
+          github-token: ${{ github.token }}
+          path: /tmp/prior
+      - run: pip install requests beautifulsoup4 pillow
+      - name: Inspect new album and public photo links
+        run: |
+          mkdir -p /tmp/album
+          python - <<'PY'
+          import requests,json,re,hashlib,io,time
+          from pathlib import Path
+          from bs4 import BeautifulSoup
+          from PIL import Image
+          from urllib.parse import urljoin,urlsplit
+          prior=json.loads(next(Path('/tmp/prior').rglob('report.json')).read_text())
+          seen={p['url'] for p in prior['pages']}
+          root='https://ok.ru/khlebzhiz/album/52495980953763'
+          assert root not in seen
+          out=Path('/tmp/album')
+          report={'pages':[],'images':[],'excluded_previous':len(seen)}
+          queue=[root]; candidates={}
+          session=requests.Session()
+          session.headers['User-Agent']='RestorationResearch/1.0'
+          pattern=re.compile(r'иезекиил|бен.менаше|40[,.: ]6|47[,.: ]8|храм|yehezkeel',re.I)
+          while queue and len(report['pages'])<12:
+              u=queue.pop(0)
+              if u in seen:continue
+              seen.add(u); row={'url':u}
+              try:
+                  with session.get(u,timeout=(8,20),stream=True) as r:
+                      row.update(status=r.status_code,final=r.url)
+                      if r.status_code in (403,429):
+                          report['pages'].append(row);break
+                      r.raise_for_status()
+                      raw=r.raw.read(4*1024*1024+1,decode_content=True)
+                  row['truncated']=len(raw)>4*1024*1024
+                  s=BeautifulSoup(raw[:4*1024*1024],'html.parser')
+                  row['title']=s.title.get_text() if s.title else ''
+                  row['dates']=[str(t)[:500] for t in s.find_all(['time','meta']) if t.name=='time' or re.search('published|created|date',str(t.get('property',''))+' '+str(t.get('name','')),re.I)][:40]
+                  row['photos']=[];row['links']=[]
+                  for a in s.find_all('a',href=True):
+                      q=urlsplit(urljoin(u,a['href']))
+                      if q.hostname=='ok.ru' and re.fullmatch(r'/khlebzhiz/(?:photo|album)/[0-9]+(?:/[0-9]+)?',q.path):
+                          v='https://ok.ru'+q.path
+                          if v not in row['links']:row['links'].append(v)
+                          if v not in seen and v not in queue:queue.append(v)
+                  for im in s.find_all('img'):
+                      alt=im.get('alt',''); parent=im.find_parent('a')
+                      href=parent.get('href','') if parent else ''
+                      classes=str(im.get('class',''))+' '+str(im.parent.get('class',''))
+                      if not (re.search('photo|media-photos',href+' '+classes,re.I) or pattern.search(alt)):continue
+                      entry={'alt':alt,'href':href,'class':classes,'width':im.get('width'),'height':im.get('height')}
+                      for attr in ['src','data-src','data-original']:
+                          v=im.get(attr,''); h=urlsplit(v).hostname or ''
+                          if v.startswith('https://') and any(h==d or h.endswith('.'+d) for d in ['okcdn.ru','mycdn.me']):
+                              entry[attr]=v;candidates[v]={'page':u,'alt':alt,'priority':bool(pattern.search(alt))}
+                      row['photos'].append(entry)
+                  visible=re.sub(r'\s+',' ',s.get_text(' ',strip=True))
+                  row['keyword_context']=[visible[max(0,m.start()-80):m.end()+100] for m in pattern.finditer(visible)][:30]
+                  row['matching_paragraphs']=[{'page':ref['page'],'text':p} for ref in prior['references'] for p in ref['phrases'] if p in visible]
+              except Exception as e:row['error']=str(e)
+              report['pages'].append(row);time.sleep(1)
+          report['remaining_links']=queue
+          report['discovered_image_urls']=len(candidates)
+          for i,(u,meta) in enumerate(sorted(candidates.items(),key=lambda x:not x[1]['priority'])[:16]):
+              row={'url':u,**meta}
+              try:
+                  with session.get(u,timeout=(8,15),stream=True,allow_redirects=False) as r:
+                      row['status']=r.status_code;r.raise_for_status()
+                      data=r.raw.read(5*1024*1024+1,decode_content=True)
+                  if len(data)>5*1024*1024:raise ValueError('size limit')
+                  im=Image.open(io.BytesIO(data));im.verify()
+                  ext={'JPEG':'jpg','PNG':'png','WEBP':'webp','GIF':'gif'}.get(im.format,'bin')
+                  name=f'photo-{i:02d}.{ext}'
+                  (out/name).write_bytes(data)
+                  row.update(file=name,width=im.width,height=im.height,format=im.format,sha256=hashlib.sha256(data).hexdigest(),sha1=hashlib.sha1(data).hexdigest())
+              except Exception as e:row['error']=str(e)
+              report['images'].append(row)
+          (out/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print(json.dumps(report,ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ok-historical-album-evidence
+          path: /tmp/album
+          retention-days: 7
+      - name: Append verified diagnostic findings
+        run: |
+          git fetch origin main study
+          test "$(git rev-parse origin/main)" = 7995ecf5fbe27c61ba6ed3da6d585ba0f984639e
+          python - <<'PY'
+          from pathlib import Path
+          import os,json
+          p=Path('RESTORATION_CHECKPOINT.md')
+          old=p.read_bytes()
+          marker='## Исследование фотоальбома ХЛЕБ ЖИЗНИ — '+os.environ['GITHUB_RUN_ID']
+          r=json.loads(Path('/tmp/album/report.json').read_text())
+          if marker.encode() not in old:
+              p.write_bytes(old+('\n\n'+marker+'\n\n- '+json.dumps(r,ensure_ascii=False)+'\n- Ограниченное исследование новых публичных адресов. Кандидаты не являются подтвержденными оригиналами. Изображения не устанавливались. Предыдущие свидетельства сохранены.\n').encode())
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record historical album diagnostic evidence'
+            git push origin HEAD:refs/heads/study
+          fi
