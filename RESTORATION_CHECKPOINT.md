@@ -218,3 +218,14 @@
 - https://data.commoncrawl.org/crawl-data/CC-MAIN-2017-51/cc-index-table.paths.gz: HTTP 200; байт 2879; путей Parquet 900; ошибка нет.
 - https://data.commoncrawl.org/crawl-data/CC-MAIN-2022-49/cc-index-table.paths.gz: HTTP 200; байт 2884; путей Parquet 900; ошибка нет.
 - Проверены предполагаемые HTTPS-адреса списков, не S3 ListObjects и не CDX. Строки URL не сканировались; отсутствие оригиналов не доказано. Диагностику сохранить. Статус 149/152; main, сайт, авторские материалы, оформление и резервные копии не менять.
+
+## Выборочная проверка метаданных Parquet WARC
+
+- Run 47756324048; исходный artifact 16032456023. Состав списков: {'CC-MAIN-2017-51': {'all': 900, 'unique': 900, 'warc': 300}, 'CC-MAIN-2022-49': {'all': 900, 'unique': 900, 'warc': 300}}. Запросов 12, байт 176406.
+- cc-index/table/cc-main/warc/crawl=CC-MAIN-2017-51/subset=warc/part-00000-359cad32-a6b7-4cd6-b336-561119771c13.c000.gz.parquet: групп 7, диапазонов статистики 0, ошибка нет.
+- cc-index/table/cc-main/warc/crawl=CC-MAIN-2017-51/subset=warc/part-00150-359cad32-a6b7-4cd6-b336-561119771c13.c000.gz.parquet: групп 7, диапазонов статистики 0, ошибка нет.
+- cc-index/table/cc-main/warc/crawl=CC-MAIN-2017-51/subset=warc/part-00299-359cad32-a6b7-4cd6-b336-561119771c13.c000.gz.parquet: групп 7, диапазонов статистики 0, ошибка нет.
+- cc-index/table/cc-main/warc/crawl=CC-MAIN-2022-49/subset=warc/part-00000-a0906200-461b-4808-9b94-6c53daf73f61.c000.gz.parquet: групп 9, диапазонов статистики 27, ошибка нет.
+- cc-index/table/cc-main/warc/crawl=CC-MAIN-2022-49/subset=warc/part-00150-a0906200-461b-4808-9b94-6c53daf73f61.c000.gz.parquet: групп 7, диапазонов статистики 21, ошибка нет.
+- cc-index/table/cc-main/warc/crawl=CC-MAIN-2022-49/subset=warc/part-00299-a0906200-461b-4808-9b94-6c53daf73f61.c000.gz.parquet: групп 3, диапазонов статистики 9, ошибка нет.
+- Проверены только метаданные выборки, строки URL не сканировались. Отсутствие оригиналов не доказано. Диагностику сохранить. Статус 149/152. main, сайт, авторские материалы, оформление и резервные копии не менять.
