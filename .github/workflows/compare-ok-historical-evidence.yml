@@ -1,0 +1,104 @@
+name: Compare historical illustration evidence
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/compare-ok-historical-evidence.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16042519476
+          run-id: 47784084089
+          github-token: ${{ github.token }}
+          path: /tmp/prior
+      - run: pip install requests beautifulsoup4 pillow
+      - name: Examine unresolved evidence
+        run: |
+          mkdir -p /tmp/evidence
+          python - <<'PY'
+          import requests,re,json,unicodedata,difflib,hashlib,io
+          from bs4 import BeautifulSoup
+          from pathlib import Path
+          from PIL import Image,ImageChops,ImageStat
+          from urllib.parse import urljoin
+          def norm(s):return re.sub(r'\s+',' ',unicodedata.normalize('NFC',s)).strip()
+          site=BeautifulSoup(Path('volshebstvo.html').read_text(),'html.parser')
+          ps=[norm(p.get_text()) for p in site.select_one('.block-type-info-text').find_all('p') if norm(p.get_text())]
+          prior=json.loads(next(Path('/tmp/prior').rglob('report.json')).read_text())
+          report={'unmatched':[],'metadata':[],'archive':[]}
+          url=prior['pages'][0]['url']
+          try:
+              r=requests.get(url,timeout=(8,25));r.raise_for_status()
+              soup=BeautifulSoup(r.content,'html.parser')
+              visible=norm(soup.get_text(' ',strip=True))
+              for i in [16,20]:
+                  p=ps[i]
+                  m=difflib.SequenceMatcher(None,p,visible,autojunk=False).find_longest_match()
+                  start=max(0,m.b-m.a); fragment=visible[start:start+len(p)+80]
+                  report['unmatched'].append({'paragraph':i+1,'site':p,'nearby_public_text':fragment,'longest_exact_match':m.size,'length':len(p),'previous_length_filter':len(p)>40})
+              for t in soup.find_all(['img','a','meta','script']):
+                  if '816067477923' in str(t):
+                      report['metadata'].append(str(t)[:2500])
+              report['metadata']=report['metadata'][:15]
+          except Exception as e:report['public_error']=str(e)
+          ref=Image.open(next(Path('/tmp/prior').rglob('image-0.bin'))).convert('RGB').resize((128,96))
+          # Previously verified snapshots: inspect only image-bearing markup, not CDX.
+          for stamp in ['20160905110108','20181005233205']:
+              row={'stamp':stamp}
+              try:
+                  r=requests.get('https://web.archive.org/web/'+stamp+'id_/http://yourbiblebook.ru:80/volshebstvo',timeout=(10,35))
+                  row['status']=r.status_code
+                  r.raise_for_status()
+                  s=BeautifulSoup(r.content,'html.parser')
+                  tags=[t for t in s.find_all('img') if '6d253af82811e5b15c8180bcc7380a' in str(t)]
+                  row['tags']=[str(t) for t in tags]
+                  row['embedded_images']=[]
+                  import base64
+                  for t in tags:
+                      for v in t.attrs.values():
+                          if isinstance(v,str) and v.startswith('data:image/') and ';base64,' in v:
+                              data=base64.b64decode(v.split(',',1)[1]);im=Image.open(io.BytesIO(data))
+                              diff=ImageStat.Stat(ImageChops.difference(ref,im.convert('RGB').resize((128,96)))).mean
+                              row['embedded_images'].append({'size':im.size,'sha256':hashlib.sha256(data).hexdigest(),'mean_pixel_difference':diff})
+              except Exception as e:row['error']=str(e)
+              report['archive'].append(row)
+          Path('/tmp/evidence/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print(json.dumps(report,ensure_ascii=False))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ok-historical-evidence
+          path: /tmp/evidence
+          retention-days: 7
+      - name: Record findings
+        run: |
+          git fetch origin main study
+          test "$(git rev-parse origin/main)" = 7995ecf5fbe27c61ba6ed3da6d585ba0f984639e
+          python - <<'PY'
+          from pathlib import Path
+          import os,json
+          p=Path('RESTORATION_CHECKPOINT.md')
+          marker='## Сопоставление исторических свидетельств ВОЛШЕБСТВО — '+os.environ['GITHUB_RUN_ID']
+          old=p.read_bytes()
+          if marker.encode() not in old:
+              r=json.loads(Path('/tmp/evidence/report.json').read_text())
+              p.write_bytes(old+('\n\n'+marker+'\n\n- '+json.dumps(r,ensure_ascii=False)+'\n- Проверка ограничена двумя ранее известными HTML снимками и публичными метаданными. Без эталонных пикселей идентичность оригиналу не доказана. Изображения не устанавливались.\n').encode())
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record historical illustration comparison'
+            git push origin HEAD:refs/heads/study
+          fi
