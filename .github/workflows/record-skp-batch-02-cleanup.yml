@@ -1,0 +1,48 @@
+name: Record SKP batch 02 and clean diagnostic artifacts
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/record-skp-batch-02-cleanup.yml']
+permissions:
+  contents: write
+  actions: write
+jobs:
+  record:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 1
+      - run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          s=p.read_text()
+          if '## Завершение исследования SKP 02 и очистка' not in s:
+              p.write_text(s.rstrip()+'\n\n'+"## Завершение исследования SKP 02 и очистка\n\n- Run 47720633718: все 449 файлов проверены по архивному SHA1 Base32 UPO4C47SLNHE2M57LN7W65HUVJ2SXS5K для 40,6.jpg; совпадений 0. Подлинность архивного payload не установлена. Для 47,8-10.jpg известен только digest пустого файла, исключен из сравнения. Ни один кандидат не подтвержден; отсутствие оригиналов не доказано.\n- После записи удалить только временные artifacts 16013108594 (embedded-skp-batch-02) и 16013833952 (embedded-skp-batch-02-comparison), проверить HTTP404. Резервные копии сохранять, новые без разрешения не создавать.\n- Проверки текста 47720633708, оформления 47720633550, публикации 47720632055 успешны. Следующий этап: группа 03, осталось 30 архивов. Статус 149/152. Обе ветки сохранять, авторские материалы не менять.\n")
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record SKP batch 02 results'
+            git push origin HEAD:refs/heads/study
+          fi
+          git fetch origin study
+          git show origin/study:RESTORATION_CHECKPOINT.md | grep -F '## Завершение исследования SKP 02 и очистка'
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for pair in '16013108594 embedded-skp-batch-02 47712602702' '16013833952 embedded-skp-batch-02-comparison 47712773301'; do
+            read -r id name run <<< "$pair"
+            endpoint="repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+            gh api "$endpoint" | jq -e --arg name "$name" --argjson run "$run" '.name == $name and .workflow_run.id == $run and .workflow_run.head_branch == "study"'
+            gh api --method DELETE "$endpoint"
+            code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/$endpoint")
+            test "$code" = 404
+            echo "Verified deleted $id $name"
+          done
