@@ -1,0 +1,34 @@
+name: Record CDX and historical Volshebstvo results
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/record-wayback-final-results.yml']
+permissions:
+  contents: write
+jobs:
+  record:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 1
+      - run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          s=p.read_text()
+          if '## Итог CDX и исторических страниц Волшебство' not in s:
+              p.write_text(s.rstrip()+'\n\n'+"## Итог CDX и исторических страниц Волшебство\n\n- Run 47732240784 success: 3886 уникальных строк www и bare идентичны, 406 строк image host, объединение 4292. Поиск вариантов имен и SHA1 выявил только две известные записи 40,6.jpg и 47,8-10.jpg и пять HTML записей volshebstvo.\n- Run 47732924646 success: пять HTML снимков 20160905110108, 20161105060133, 20170216214102, 20170216214319, 20181005233205 получены. Все подтверждают одинаковый исходный путь Волшебство.jpg и верхний фон u/pic/90/acf642de3911e39c124ef5c45aa83f/-/001.jpg. Само отсутствующее изображение не найдено. Аналитику не восстанавливать.\n- SKP 04 run 47731706503 success: 396 сравнений, 0 pixel и normalized matches; каталог artifact 16021877968, исходный 16021392686. Ручная проверка не выполнена, сохранять до проверки. Следующий этап визуальный каталог SKP 04, затем SKP 05. CDX диагностику 16021930728 и 16021639483 можно удалить только после подтверждения этой записи и проверки точных имен и исходных runs. Резервные копии не удалять.\n- Тексты 47732923753, оформление 47732923874, публикация 47732922846 success. Статус 149/152. Обе ветки сохранять, main не менять, новые резервные копии только с разрешения.\n")
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record CDX and historical Volshebstvo results'
+            git push origin HEAD:refs/heads/study
+          fi
+          git fetch origin study
+          git show origin/study:RESTORATION_CHECKPOINT.md | grep -F '## Итог CDX и исторических страниц Волшебство'
