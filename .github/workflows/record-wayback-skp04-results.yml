@@ -1,0 +1,34 @@
+name: Record Wayback and SKP 04 interim results
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/record-wayback-skp04-results.yml']
+permissions:
+  contents: write
+jobs:
+  record:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 1
+      - run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          s=p.read_text()
+          if '## Wayback за все годы и SKP 04 — промежуточный итог' not in s:
+              p.write_text(s.rstrip()+'\n\n'+"## Wayback за все годы и SKP 04 — промежуточный итог\n\n- Run 47731277197: CDX без ограничения по годам, 52 записи главной, 3886 записей www с ресурсами, 406 записей i.yourbiblebook.ru. Один prefix HTTP503; run failure. Run 47731447556 success: повтор prefix основного домена 3886 записей, одинаковые годовые и статусные итоги с www; идентичность отдельных строк еще не проверена. Записи 2013–2023, не каждый год. Два известных снимка 40,6.jpg и 47,8-10.jpg от 19.05.2016; новых записей этих файлов нет, Волшебство.jpg exact 0. CDX не доказывает наличие пригодного payload. Диагностика 16021930728 и 16021639483 сохраняется до анализа и записи результатов.\n- SKP 04 run 47730013522 success: версии 2.17,2.12,2.10 SU8/SU2016, 6 архивов, 2435 вхождений, 396 уникальных, 2039 повторов, 0 exact local, нет зарегистрированных совпадений исторического SHA1. Artifact 16021392686. Сравнение по пикселям run 47731706503 еще выполняется. Исследовано 28/46 архивов, осталось 18. Статус 149/152.\n- Проверки текстов 47731706374 и оформления 47731706347 success. Публикация 47731705528 еще выполняется. Следующий этап: получить результат сравнения SKP 04, проверить каталог, проанализировать строки CDX и только затем удалить проверенную временную диагностику. Обе ветки и резервные копии сохранять; новые копии только с разрешения. Авторские материалы не менять.\n")
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record Wayback and SKP 04 interim results'
+            git push origin HEAD:refs/heads/study
+          fi
+          git fetch origin study
+          git show origin/study:RESTORATION_CHECKPOINT.md | grep -F '## Wayback за все годы и SKP 04 — промежуточный итог'
