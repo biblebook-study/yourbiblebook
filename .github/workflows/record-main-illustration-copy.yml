@@ -1,0 +1,46 @@
+name: Record verified single illustration copy
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/record-main-illustration-copy.yml']
+permissions:
+  contents: write
+jobs:
+  record:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          git fetch origin main study
+          python - <<'PY'
+          import subprocess,hashlib
+          from pathlib import Path
+          def git(*args): return subprocess.check_output(['git',*args])
+          old='7995ecf5fbe27c61ba6ed3da6d585ba0f984639e'
+          new='709bcf396aa87a9a509173d02de23b39bda52cbf'
+          path='_s/i/u/d5/6d253af82811e5b15c8180bcc7380a/-/Волшебство.jpg'
+          assert git('rev-parse','origin/main').decode().strip()==new
+          assert git('rev-parse',new+'^').decode().strip()==old
+          assert git('diff','--name-only','-z',old,new).decode().split('\0')==[path,'']
+          a=git('show','origin/main:'+path)
+          b=git('show','origin/study:'+path)
+          assert a==b and len(a)==100068
+          assert hashlib.sha256(a).hexdigest()=='cb4a543de8bf29ab3528b506233c0776549b29cfeca9c1580865f530e8a40dec'
+          assert hashlib.sha1(a).hexdigest()=='6a70778f5189a316c41c4e6f98a3d5940176e460'
+          p=Path('RESTORATION_CHECKPOINT.md')
+          marker='## Копирование только Волшебство.jpg в main — 47788967573'
+          if marker not in p.read_text():
+              p.write_bytes(p.read_bytes()+('\n\n'+marker+'\n\n- По отдельному разрешению пользователя в main добавлен только JPEG Волшебство.jpg. Предыдущий main '+old+', новый main '+new+'. Обе ветки содержат идентичные 100068 байт, SHA1 '+hashlib.sha1(a).hexdigest()+', SHA256 '+hashlib.sha256(a).hexdigest()+'. Все остальные файлы main неизменны, история сохранена, объединение веток не выполнялось. Исключение касается только этого файла; дальнейшая работа только в study.\n').encode())
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record verified single JPEG copy to main'
+            git push origin HEAD:refs/heads/study
+          fi
