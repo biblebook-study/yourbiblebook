@@ -1,0 +1,64 @@
+name: Record Common Crawl error classification
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/record-commoncrawl-error-classification.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  record:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: additional-commoncrawl-diagnostic
+          run-id: 47752685309
+          github-token: ${{ github.token }}
+          path: /tmp/commoncrawl
+      - name: Verify the original report and record findings
+        run: |
+          python - <<'PY'
+          import json, collections
+          from pathlib import Path
+          rows=json.loads(Path('/tmp/commoncrawl/report.json').read_text(encoding='utf-8'))
+          assert len(rows)==69
+          statuses=collections.Counter(r.get('status') for r in rows)
+          phases=collections.Counter((r['phase'],'error' if 'error' in r else 'no_captures' if r.get('no_captures') else 'records') for r in rows)
+          assert statuses=={504:49,502:4,404:16}, statuses
+          assert phases=={('additional','error'):43,('additional','no_captures'):11,('retry','error'):10,('retry','no_captures'):5}, phases
+          assert all(r.get('no_captures') for r in rows if r.get('status')==404)
+          assert not any(r.get('records') for r in rows)
+          assert all(r.get('status') in (502,504) for r in rows if 'error' in r)
+          assert all(r.get('status')==404 for r in rows if 'error' not in r)
+          index='CC-MAIN-2017-51-index'
+          group=[r for r in rows if r['endpoint'].endswith('/'+index)]
+          assert len(group)==9 and all(r['status']==504 for r in group)
+          p=Path('RESTORATION_CHECKPOINT.md')
+          s=p.read_text(encoding='utf-8')
+          marker='## Классификация ошибок Common Crawl — 07.12.2026'
+          note=('\n\n'+marker+'\n\n'
+            '- Диагностика run 47752685309, artifact 16031900355: report.json повторно прочитан в Actions. 69 запросов: HTTP504=49, HTTP502=4, HTTP404 No Captures=16; записей 0. Повтор ошибочных 15 запросов: 10 ошибок и 5 пустых. Дополнительные 54: 43 ошибки и 11 пустых. Все 53 ошибки — ответы шлюза HTTP502/504, а не доказательство отсутствия изображений. Индекс CC-MAIN-2017-51: 9/9 HTTP504.\n'
+            '- Документация Common Crawl (https://commoncrawl.org/faq и https://commoncrawl.org/url-index) сообщает об ограничении нагрузки CDX API и независимом URL Index на Parquet в s3://commoncrawl/cc-index/table/cc-main/warc/. Следующий этап: ограниченная проверка альтернативного доступа к URL Index через GitHub Actions с точными историческими путями, контролем объема/стоимости и сохранением метаданных. Доступность Parquet и наличие искомых файлов пока не доказаны. Не повторять 69 запросов CDX без новых оснований.\n'
+            '- Диагностику artifact 16031900355 сохранить до завершения альтернативной проверки и отдельной записи выводов; не создавать новые резервные копии, не удалять существующие и SKP04–07 diagnostics. Статус 149/152. Авторские тексты, цитаты, логотип, слайдер, оформление, обе ветки сохранить; не устанавливать неподтвержденные изображения.\n')
+          if marker not in s:
+              p.write_text(s.rstrip()+note,encoding='utf-8')
+          print('VERIFIED',dict(statuses),'BY_PHASE',dict(phases),'2017',len(group))
+          PY
+      - name: Commit only the checkpoint if changed
+        run: |
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record classified Common Crawl gateway failures'
+            git push origin HEAD:refs/heads/study
+          fi
+          git fetch origin study
+          git show origin/study:RESTORATION_CHECKPOINT.md | grep -F '## Классификация ошибок Common Crawl — 07.12.2026'
