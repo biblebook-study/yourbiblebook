@@ -1,0 +1,89 @@
+name: Historical Ben Menashe pages
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-historical-ben-menashe.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 15955644471
+          run-id: 47576469926
+          github-token: ${{ github.token }}
+          path: /tmp/prior
+      - run: pip install requests beautifulsoup4
+      - name: Inspect historical captures only
+        run: |
+          mkdir -p /tmp/evidence
+          python - <<'PY'
+          import requests,json,time,re
+          from pathlib import Path
+          from urllib.parse import urlsplit,urljoin
+          from bs4 import BeautifulSoup
+          prior=json.loads(Path('/tmp/prior/mirror-report.json').read_text())
+          urls=sorted({urlsplit(u).netloc+urlsplit(u).path for p in prior for u in p.get('links',[]) if re.search(r'/index/ezekiel_(40|47)/',u)})
+          assert len(urls)==2
+          report={'source_artifact':15955644471,'queries':[],'captures':[]}
+          s=requests.Session()
+          for u in urls:
+              q={'url':u}
+              try:
+                  r=s.get('https://web.archive.org/cdx/search/cdx',params={'url':u,'output':'json','filter':'statuscode:200','to':'20221007','collapse':'digest'},timeout=(8,25))
+                  q['status']=r.status_code
+                  r.raise_for_status()
+                  rows=r.json();q['rows']=rows
+                  if rows:
+                      records=[dict(zip(rows[0],x)) for x in rows[1:]]
+                      for rec in records[:8]:
+                          row={'record':rec}
+                          try:
+                              a=s.get('https://web.archive.org/web/'+rec['timestamp']+'id_/'+rec['original'],timeout=(8,20))
+                              row['status']=a.status_code
+                              a.raise_for_status()
+                              soup=BeautifulSoup(a.content[:4*1024*1024],'html.parser')
+                              row['images']=[{'url':urljoin(rec['original'],i.get('src','')),'alt':i.get('alt','')} for i in soup.find_all('img') if i.get('src')]
+                              row['title']=soup.title.get_text() if soup.title else ''
+                          except Exception as e:row['error']=str(e)
+                          report['captures'].append(row);time.sleep(1)
+              except Exception as e:q['error']=str(e)
+              report['queries'].append(q)
+              time.sleep(1)
+          Path('/tmp/evidence/report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: historical-ben-menashe-evidence
+          path: /tmp/evidence
+          retention-days: 7
+      - name: Record actual results
+        run: |
+          git fetch origin main study
+          test "$(git rev-parse origin/main)" = 7995ecf5fbe27c61ba6ed3da6d585ba0f984639e
+          python - <<'PY'
+          import os,json
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          marker='## Исторические страницы Бен-Менаше — '+os.environ['GITHUB_RUN_ID']
+          old=p.read_bytes()
+          if marker.encode() not in old:
+              report=json.loads(Path('/tmp/evidence/report.json').read_text())
+              p.write_bytes(old+('\n\n'+marker+'\n\n- '+json.dumps(report,ensure_ascii=False)+'\n- Проверка ограничена восемью уникальными снимками на страницу до 07.10.2022; изображения не устанавливались.\n').encode())
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record historical Ben Menashe evidence'
+            git push origin HEAD:refs/heads/study
+          fi
