@@ -1,0 +1,34 @@
+name: Compare SKP batch 02 historical digests
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/compare-skp-batch-02-historical.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: embedded-skp-batch-02
+          run-id: 47712602702
+          github-token: ${{ github.token }}
+          path: /tmp/source
+      - run: |
+          python - <<'PY'
+          import hashlib,base64,json
+          from pathlib import Path
+          files=sorted(p for p in Path('/tmp/source').iterdir() if p.suffix.lower() in ('.jpg','.png'))
+          assert len(files)==449
+          target='UPO4C47SLNHE2M57LN7W65HUVJ2SXS5K'
+          matches=[]
+          for p in files:
+              data=p.read_bytes()
+              assert hashlib.sha256(data).hexdigest()==p.stem
+              digest=base64.b32encode(hashlib.sha1(data).digest()).decode()
+              if digest==target:matches.append(p.name)
+          print(json.dumps(dict(compared=len(files),target='40,6.jpg',digest=target,matches=matches,excluded_empty_digest='47,8-10.jpg')))
+          PY
