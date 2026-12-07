@@ -1,0 +1,32 @@
+name: Audit public web access
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-public-web-access.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          python - <<'PY'
+          import urllib.request,json
+          targets={
+            'site':'https://biblebook-study.github.io/yourbiblebook/',
+            'actions':'https://github.com/biblebook-study/yourbiblebook/actions',
+            'checkpoint':'https://github.com/biblebook-study/yourbiblebook/blob/study/RESTORATION_CHECKPOINT.md',
+            'wayback':'https://web.archive.org/web/20221007050213id_/http://yourbiblebook.ru/'
+          }
+          errors=[]
+          for name,url in targets.items():
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0'}),timeout=45) as r:
+                      data=r.read(2000000)
+                      print(json.dumps(dict(name=name,status=r.status,final_url=r.url,bytes=len(data),content_type=r.headers.get('Content-Type'))),flush=True)
+                      if not data or r.status!=200:errors.append(name)
+              except Exception as e:
+                  errors.append(name);print(json.dumps(dict(name=name,error=str(e))),flush=True)
+          if errors:raise RuntimeError('Failed targets: '+str(errors))
+          PY
