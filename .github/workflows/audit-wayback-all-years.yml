@@ -1,0 +1,65 @@
+name: Audit Wayback all years
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-wayback-all-years.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - run: |
+          mkdir -p /tmp/wayback-audit
+          python - <<'PY'
+          import requests, json, time
+          from pathlib import Path
+          from collections import Counter
+          out=Path('/tmp/wayback-audit')
+          endpoint='https://web.archive.org/cdx/search/cdx'
+          targets=[(h,m) for h in ('yourbiblebook.ru','www.yourbiblebook.ru','i.yourbiblebook.ru') for m in ('exact','prefix')]
+          targets += [('i.yourbiblebook.ru/'+str(p.relative_to('_s/i')), 'exact') for p in Path('_s/i').rglob('*') if p.is_file() and p.name in ('40,6.jpg','47,8-10.jpg','Волшебство.jpg')]
+          targets += [('i.yourbiblebook.ru/u/e2/5db416bcda11e38efd91e7c45aa83f/-/40,6.jpg','exact'),('i.yourbiblebook.ru/u/af/f1aa58be4411e3815032d0c45aa83f/-/47,8-10.jpg','exact'),('i.yourbiblebook.ru/u/d5/6d253af82811e5b15c8180bcc7380a/-/Волшебство.jpg','exact')]
+          report=[]
+          for i,(url,mode) in enumerate(dict.fromkeys(targets)):
+              params={'url':url,'matchType':mode,'fl':'timestamp,original,statuscode,mimetype,digest,length','showResumeKey':'true','limit':10000}
+              rows=[]; seen=set(); error=None
+              try:
+                  for page in range(100):
+                      r=requests.get(endpoint,params=params,timeout=(15,90))
+                      r.raise_for_status()
+                      body=r.text.strip()
+                      parts=body.split('\n\n',1)
+                      lines=parts[0].splitlines() if parts[0] else []
+                      for line in lines:
+                          fields=line.split()
+                          if len(fields)!=6 or not fields[0].isdigit():raise ValueError('Unexpected CDX response')
+                          rows.append(fields)
+                      if len(parts)==1:break
+                      key=parts[1].strip()
+                      if not key or key in seen:raise ValueError('Invalid resume key')
+                      seen.add(key);params['resumeKey']=key
+                      time.sleep(2)
+                  else:raise ValueError('Pagination safety limit reached')
+              except Exception as e:error=str(e)
+              (out/f'cdx-{i:02}.json').write_text(json.dumps(rows,ensure_ascii=False))
+              hits=[r for r in rows if any(n in requests.utils.unquote(r[1]).lower() for n in ('40,6.jpg','47,8-10.jpg','волшебство.jpg'))]
+              item={'url':url,'mode':mode,'records':len(rows),'years':dict(Counter(r[0][:4] for r in rows)),'status':dict(Counter(r[2] for r in rows)),'target_hits':hits,'error':error}
+              report.append(item);print(json.dumps(item,ensure_ascii=False),flush=True)
+              (out/'report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+              time.sleep(2)
+          if any(r['error'] for r in report):raise RuntimeError('Incomplete CDX audit; see report')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wayback-all-years-diagnostic
+          path: /tmp/wayback-audit/
+          retention-days: 7
