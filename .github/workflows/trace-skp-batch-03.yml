@@ -1,0 +1,41 @@
+name: Trace SKP batch 03 candidates
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/trace-skp-batch-03.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  trace:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: embedded-skp-batch-03
+          run-id: 47721343372
+          github-token: ${{ github.token }}
+          path: /tmp/source
+      - uses: actions/download-artifact@v4
+        with:
+          name: embedded-skp-batch-03-comparison
+          run-id: 47721733727
+          github-token: ${{ github.token }}
+          path: /tmp/comparison
+      - run: |
+          python - <<'PY'
+          import json,hashlib
+          from pathlib import Path
+          a=json.loads(Path('/tmp/source/report.json').read_text())
+          b=json.loads(Path('/tmp/comparison/report.json').read_text())
+          assert len(b)==396
+          for i in [86,88,130,191,195,210,232,237,243,308,335,384]:
+              r=b[i]
+              p=Path('/tmp/source')/r['file']
+              h=hashlib.sha256(p.read_bytes()).hexdigest()
+              assert h==p.stem
+              origins=[dict(url=x['url'],model=m['name'],offset=z['offset'],dimensions=z['dimensions']) for x in a for m in x['models'] for z in m['images'] if z['sha256']==h]
+              assert origins
+              print(json.dumps(dict(index=i,sha256=h,size=r['size'],origins=origins),ensure_ascii=False))
+          PY
