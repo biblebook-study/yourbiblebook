@@ -1,0 +1,48 @@
+name: Record restoration handoff
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/record-handoff-20261207.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  record:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: additional-commoncrawl-diagnostic
+          run-id: 47752685309
+          github-token: ${{ github.token }}
+          path: /tmp/independent
+      - run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          rows=json.loads(Path('/tmp/independent/report.json').read_text())
+          assert len(rows)==69
+          assert sum('error' in r for r in rows)==53
+          assert sum(r.get('no_captures',False) for r in rows)==16
+          assert sum(len(r.get('records',[])) for r in rows)==0
+          p=Path('RESTORATION_CHECKPOINT.md')
+          s=p.read_text()
+          marker='## Контрольная точка 07.12.2026 — продолжение в новом чате'
+          note='\n\n'+marker+'\n\n- Run 47752667646 attempt 2 success, первичная проверка записана. Run 47752685309 success: 69 запросов, 53 ошибки, 16 No Captures, 0 записей. Повтор 15: 10 ошибок, 5 пустых; дополнительные 54: 43 ошибки, 11 пустых. Artifact 16031900355. Ошибки не считать отсутствием оригиналов.\n- Следующий этап: проверить report.json расширенного поиска, классифицировать ошибки, выбрать альтернативный доступ к индексам без бессмысленного повторения запросов. Сохранить диагностику до проверки и фиксации; после проверки удалять только ненужную диагностику, не резервные копии. Визуальный просмотр SKP04–07 не подтвержден независимо.\n- Статус 149/152. Искать только подлинные 40,6.jpg, 47,8-10.jpg, Волшебство.jpg. Сохранять авторские тексты, цитаты, оформление, логотип, слайдер, обе ветки. Работать только study через Actions; main не менять, новые резервные копии только с явного разрешения.\n'
+          if marker not in s:p.write_text(s.rstrip()+note)
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record independent archive results'
+            git push origin HEAD:refs/heads/study
+          fi
+          git fetch origin study
+          git show origin/study:RESTORATION_CHECKPOINT.md | grep -F '## Контрольная точка 07.12.2026 — продолжение в новом чате'
