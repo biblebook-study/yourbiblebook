@@ -1,0 +1,52 @@
+name: Record independent archive results
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/record-independent-archive-results.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  record:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 1
+      - uses: actions/download-artifact@v4
+        with:
+          name: independent-archive-diagnostic
+          run-id: 47751397405
+          github-token: ${{ github.token }}
+          path: /tmp/independent
+      - run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          rows=json.loads(Path('/tmp/independent/report.json').read_text())
+          a=[r for r in rows if r['source']=='arquivo']
+          c=[r for r in rows if r['source']=='commoncrawl']
+          assert len(rows)==38 and len(a)==11 and len(c)==27
+          counts=[len(json.loads(r['body'])['response_items']) for r in a]
+          errors=sum('error' in r for r in c)
+          empty=sum(r.get('no_captures',False) for r in c)
+          assert errors==15 and empty==12
+          print('ARQUIVO_COUNTS',counts,'CC_ERRORS',errors,'CC_EMPTY',empty)
+          p=Path('RESTORATION_CHECKPOINT.md')
+          s=p.read_text()
+          marker="## Независимые архивы — первичная проверка"
+          note=f'\n\n{marker}\n\n- Run 47751397405 success, artifact 16030324025: 38 запросов. Arquivo.pt 11 HTTP200, число записей по запросам: {counts}. Common Crawl 27 запросов, 12 No Captures, 15 ошибок доступа. Индексы 2016-50: 2/7, 2018-51: 6/3, 2022-49: 4/5 (нет записей/ошибки). Ошибки не считать отсутствием файлов. Следующий этап: повтор 15 ошибочных запросов и дополнительные индексы. Диагностику сохранить до проверки. Статус 149/152; main, авторские тексты, цитаты, логотип, слайдер и резервные копии не менять.\n'
+          if marker not in s:p.write_text(s.rstrip()+note)
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record independent archive results'
+            git push origin HEAD:refs/heads/study
+          fi
+          git fetch origin study
+          git show origin/study:RESTORATION_CHECKPOINT.md | grep -F '## Независимые архивы — первичная проверка'
