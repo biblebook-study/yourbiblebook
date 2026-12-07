@@ -1,0 +1,70 @@
+name: Restore authorized Volshebstvo illustration
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/restore-authorized-volshebstvo.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  restore:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16042519476
+          run-id: 47784084089
+          github-token: ${{ github.token }}
+          path: /tmp/evidence
+      - run: pip install pillow beautifulsoup4
+      - name: Verify and install authorized historical JPEG
+        run: |
+          git fetch origin main study
+          test "$(git rev-parse origin/main)" = 7995ecf5fbe27c61ba6ed3da6d585ba0f984639e
+          python - <<'PY'
+          from pathlib import Path
+          from PIL import Image
+          from bs4 import BeautifulSoup
+          from urllib.parse import unquote
+          import hashlib,io,os
+          src=Path('/tmp/evidence/image-0.bin').read_bytes()
+          digest='cb4a543de8bf29ab3528b506233c0776549b29cfeca9c1580865f530e8a40dec'
+          assert hashlib.sha256(src).hexdigest()==digest
+          assert hashlib.sha1(src).hexdigest()=='6a70778f5189a316c41c4e6f98a3d5940176e460'
+          im=Image.open(io.BytesIO(src))
+          assert im.format=='JPEG' and im.size==(604,453)
+          im.verify()
+          dest=Path('_s/i/u/d5/6d253af82811e5b15c8180bcc7380a/-/Волшебство.jpg')
+          html=Path('volshebstvo.html').read_bytes()
+          soup=BeautifulSoup(html,'html.parser')
+          assert sum(unquote(i.get('src',''))==str(dest) for i in soup.find_all('img'))==1
+          assert not dest.exists() or dest.read_bytes()==src
+          dest.parent.mkdir(parents=True,exist_ok=True)
+          dest.write_bytes(src)
+          assert dest.read_bytes()==src
+          assert Path('volshebstvo.html').read_bytes()==html
+          p=Path('RESTORATION_CHECKPOINT.md')
+          marker='## Установка исторической иллюстрации Волшебство — '+os.environ['GITHUB_RUN_ID']
+          old=p.read_bytes()
+          if marker.encode() not in old:
+              p.write_bytes(old+('\n\n'+marker+'\n\n- По явному разрешению пользователя установлен исторический JPEG 604×453 из публикации ХЛЕБ ЖИЗНИ от 07.03.2016, фото 816067477923, артефакт 16042519476. SHA256 '+digest+'. Побайтовая идентичность утраченному оригиналу не доказана. Исключение разрешено только для этой иллюстрации. HTML не изменялся, использован существующий путь. Проверены формат, размеры, SHA1, SHA256 и ссылка HTML. Статус заполнения путей 150/152, из них один исторический вариант по разрешению, не подтвержденный оригинал. Проверка опубликованной страницы еще требуется. Обе ветки и все свидетельства сохранять.\n').encode())
+          PY
+          git add -- RESTORATION_CHECKPOINT.md '_s/i/u/d5/6d253af82811e5b15c8180bcc7380a/-/Волшебство.jpg'
+          python - <<'PY'
+          import subprocess
+          paths=set(subprocess.check_output(['git','diff','--cached','--name-only','-z']).decode().strip('\0').split('\0'))
+          assert paths <= {'RESTORATION_CHECKPOINT.md','_s/i/u/d5/6d253af82811e5b15c8180bcc7380a/-/Волшебство.jpg'}
+          PY
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Restore explicitly authorized historical Volshebstvo JPEG'
+            git push origin HEAD:refs/heads/study
+          fi
+          git fetch origin study main
+          test "$(git rev-parse origin/main)" = 7995ecf5fbe27c61ba6ed3da6d585ba0f984639e
+          git show 'origin/study:_s/i/u/d5/6d253af82811e5b15c8180bcc7380a/-/Волшебство.jpg' | sha256sum | grep -F cb4a543de8bf29ab3528b506233c0776549b29cfeca9c1580865f530e8a40dec
