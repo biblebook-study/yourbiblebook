@@ -1,0 +1,43 @@
+name: Record fundamental restoration charter
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/record-restoration-charter.yml']
+permissions:
+  contents: write
+jobs:
+  record:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - name: Preserve history and insert exact charter
+        run: |
+          git fetch origin main study
+          test "$(git rev-parse origin/main)" = 7995ecf5fbe27c61ba6ed3da6d585ba0f984639e
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          old=p.read_bytes()
+          charter="## **Главная цель проекта**\n\n**Восстановить и навсегда сохранить авторский библейский сайт Евгения Кузерина по состоянию на 7 октября 2022 года, максимально близко к оригиналу.**\n\n### **Обязательные условия**\n\n- **Авторские тексты и библейские цитаты** — хранить полностью и без изменений.\n- **Авторские иллюстрации** — восстанавливать только подтверждённые оригиналы.\n- **Оформление сайта** — сохранять первоначальный дизайн, структуру, логотип, слайдер и шрифты.\n- **Авторство** — сохранять имя автора и исторические источники.\n- **Автономность** — обеспечить работу сайта независимо от первоначального хостинга и сторонних сервисов.\n- **Ветки `main` и `study`** — сохранять обе, работать только в `study` через GitHub Actions.\n- **Резервные копии** — существующие сохранять, новые создавать только при необходимости и с разрешения пользователя.\n- **Контроль качества** — проверять каждое изменение и фиксировать результаты в контрольной точке.\n\nГлавный принцип: **не переделывать и не модернизировать авторский сайт, а восстановить, защитить и сохранить его для будущих поколений.**\n\nЭто основополагающая цель всей дальнейшей работы.\n\n**Сохранность сайта — главный приоритет.**".encode('utf-8')
+          if charter not in old:
+              first,sep,rest=old.partition(b'\n')
+              assert sep
+              new=first+sep+b'\n'+charter+b'\n'+rest
+              assert new.replace(b'\n'+charter+b'\n',b'',1)==old
+              p.write_bytes(new)
+          assert p.read_bytes().count(charter)==1
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Preserve exact fundamental restoration charter'
+            git push origin HEAD:refs/heads/study
+          fi
+          git fetch origin main study
+          test "$(git rev-parse origin/main)" = 7995ecf5fbe27c61ba6ed3da6d585ba0f984639e
+          git show origin/study:RESTORATION_CHECKPOINT.md | grep -F 'Это основополагающая цель всей дальнейшей работы.'
