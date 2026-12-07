@@ -1,0 +1,52 @@
+name: Record and clean verified Wayback diagnostics
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/record-wayback-cleanup.yml']
+permissions:
+  contents: write
+  actions: write
+jobs:
+  record:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 1
+      - run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          s=p.read_text()
+          if '## Очистка проверенной диагностики Wayback' not in s:
+              p.write_text(s.rstrip()+'\n\n'+"## Очистка проверенной диагностики Wayback\n\n- Итог CDX и исторических страниц Волшебство подтвержден в study, run 47734433531 success. Удалять только временные CDX artifacts 16021930728 и 16021639483 после проверки имени, run и ветки. Проверить HTTP404. Диагностику SKP 04 и резервные копии сохранить. Следующий этап: реальный визуальный просмотр SKP 04.\n")
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          if ! git diff --cached --quiet; then
+            test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m 'Record verified Wayback cleanup'
+            git push origin HEAD:refs/heads/study
+          fi
+          git fetch origin study
+          git show origin/study:RESTORATION_CHECKPOINT.md | grep -F '## Очистка проверенной диагностики Wayback'
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for pair in '16021930728 wayback-all-years-diagnostic 47731277197' '16021639483 wayback-missing-prefix-diagnostic 47731447556'; do
+            read -r id name run <<< "$pair"
+            endpoint="repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+            gh api "$endpoint" | jq -e --arg name "$name" --argjson run "$run" '.name == $name and .workflow_run.id == $run and .workflow_run.head_branch == "study"'
+            gh api --method DELETE "$endpoint"
+            for attempt in 1 2 3 4 5 6; do
+              code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/$endpoint")
+              if [ "$code" = 404 ]; then break; fi
+              sleep 5
+            done
+            test "$code" = 404
+            echo "Verified deleted $id $name"
+          done
