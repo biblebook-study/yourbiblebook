@@ -1,0 +1,56 @@
+name: Move Volshebstvo illustration to article end
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/move-volshebstvo-bottom.yml']
+permissions:
+  contents: write
+jobs:
+  move:
+    if: github.ref == 'refs/heads/study'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - name: Move only existing image paragraph
+        run: |
+          git fetch origin main study
+          test "$(git rev-parse origin/main)" = 7995ecf5fbe27c61ba6ed3da6d585ba0f984639e
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib,os,re
+          p=Path('volshebstvo.html')
+          old=p.read_bytes()
+          img=Path('_s/i/u/d5/6d253af82811e5b15c8180bcc7380a/-/Волшебство.jpg')
+          digest='cb4a543de8bf29ab3528b506233c0776549b29cfeca9c1580865f530e8a40dec'
+          assert hashlib.sha256(img.read_bytes()).hexdigest()==digest
+          pattern=rb'<p class="MsoNormal"><img src="_s/i/u/d5/6d253af82811e5b15c8180bcc7380a/-/[^"]+" alt="" /></p>'
+          matches=list(re.finditer(pattern,old))
+          assert len(matches)==1
+          m=matches[0]
+          block=m.group()
+          end=b'<p class="MsoNormal">.</p></div>'
+          assert old.count(end)==1 and old.index(end)>m.end()
+          assert old[m.end():m.end()+1]==b'\n'
+          removed=old[:m.start()]+old[m.end()+1:]
+          new=removed.replace(end,b'<p class="MsoNormal">.</p>\n'+block+b'</div>',1)
+          assert new.replace(b'\n'+block+b'</div>',b'</div>',1)==removed
+          assert removed[:m.start()]+block+b'\n'+removed[m.start():]==old
+          assert new.count(block)==1
+          p.write_bytes(new)
+          assert hashlib.sha256(img.read_bytes()).hexdigest()==digest
+          cp=Path('RESTORATION_CHECKPOINT.md')
+          cp.write_bytes(cp.read_bytes()+('\n\n## Перенос иллюстрации Волшебство — '+os.environ['GITHUB_RUN_ID']+'\n\n- По указанию пользователя существующий абзац с иллюстрацией перенесен после всех авторских абзацев и примечаний, внутри статьи перед закрытием блока. Остальные байты HTML сохранены, JPEG не изменен, SHA256 '+digest+'. Проверка публикации требуется.\n').encode())
+          PY
+          git add -- volshebstvo.html RESTORATION_CHECKPOINT.md
+          python - <<'PY'
+          import subprocess
+          assert set(subprocess.check_output(['git','diff','--cached','--name-only']).decode().splitlines())=={'volshebstvo.html','RESTORATION_CHECKPOINT.md'}
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Move existing Volshebstvo illustration after article text'
+          git push origin HEAD:refs/heads/study
+          git fetch origin main study
+          test "$(git rev-parse origin/main)" = 7995ecf5fbe27c61ba6ed3da6d585ba0f984639e
