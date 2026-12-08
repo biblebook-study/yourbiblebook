@@ -1,0 +1,32 @@
+name: Record verified preservation conclusion
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/record-preservation-conclusion.yml']
+permissions:
+  contents: write
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 46a651e85f571aa9ddb5b1895601e7ce52c56826
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
+          test "$(git rev-parse 'study-checkpoint-2026-12-08^{commit}')" = 138b172808d7da38c465843197404b282e698010
+          test -z "$(git diff --name-only 138b172808d7da38c465843197404b282e698010 HEAD -- . ':!.github' ':!RESTORATION_CHECKPOINT.md')"
+          cat >> RESTORATION_CHECKPOINT.md <<'EOF'
+
+          ## Подтверждение итоговой готовности — 8 декабря 2026
+
+          Run 48104719257 success: проверены 554/554 файла, 309 HTML, байты рабочей копии, SHA-256 реестра 341d9d9efc70fba791aec81679a37fb66ccbb9670af699604c3f4c28ffa28a1e, соответствие тегу и наличие пяти резервных копий. Проверенный study 46a651e85f571aa9ddb5b1895601e7ce52c56826. Защита текстов 48104719104, оформления 48104719041 и публикация 48104716449 успешны. main 709bcf396aa87a9a509173d02de23b39bda52cbf неизменна. Тег сохранён. На основании ранее завершённых браузерных проверок study пригодна для автономного чтения и статического хостинга в пределах проверенных режимов. Ограничения: отсутствуют 40,6.jpg и 47,8-10.jpg; FontAwesome не загружается, его использование в проверенных состояниях не выявлено; полная историческая визуальная идентичность не доказана. Завершённые проверки не повторять без необходимости. Авторский сайт не изменять. Обе ветки, тег, резервные копии и полную инструкцию восстановления сохранить. ZIP не создавать, поиск изображений не возобновлять. Сохранность сайта — главный приоритет.
+          EOF
+          git add RESTORATION_CHECKPOINT.md
+          test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Record verified preservation conclusion'
+          git push origin HEAD:refs/heads/study
