@@ -17,7 +17,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 6c5069b5883e4996632b03b4f5b5259621534a5c
+          test "$(git rev-parse HEAD^)" = e3b4adbe5c9e4f4b6d11a750b4db8970b86c3c7c
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
           test "$(git rev-parse 'study-checkpoint-2026-12-08^{commit}')" = 138b172808d7da38c465843197404b282e698010
           python3 - <<'PY'
@@ -44,29 +44,21 @@ jobs:
           allowed={16086801357:'491475c3fb8a0292b2ba0b0f456e588258b56f57d15e373942eea33a89f2659e',16086612331:'7bb4cff00a62c9d2b38ca6ca0ab81e5b3467d6382bd9ca5e6ef3ad1567c7b8e5',16086202495:'e9a5bd2450d98a00701d1cf801e5ae926a03163c42a1568d5a92f325f0bcda77',16084966630:'9093599151115433df487c7f00a4a87785570d4f4baa16b44a15213712f8c6be',16082763586:'9c0f3e620432b46a3551e85bb8be50a1d6555d418adca742d24cbeacdf6d1d33'}
           obsolete={}
           deleted=[]
-          for i,h in allowed.items():
-              refs=[p.name for p in Path('.github').rglob('*') if p.is_file() and p.name!='delete-reviewed-parquet.yml' and str(i) in p.read_text(errors='replace')]
-              if refs: print('Preserved references',i,refs); continue
-              try:
-                  z=zipfile.ZipFile(io.BytesIO(gh(base+str(i)+'/zip')))
-                  if z.namelist()!=['report.json']: continue
-                  raw=z.read('report.json')
-                  if hashlib.sha256(raw).hexdigest()!=h: print('Preserved hash mismatch',i); continue
-                  v=json.loads(raw)
-                  if v.get('url_rows_scanned')!=0 or any(r.get('candidate') for r in v['classifications']): print('Preserved evidence',i); continue
-              except Exception as e:
-                  print('Preserved unreadable',i,str(e)); continue
-              assert git('ls-remote','origin','refs/heads/study').decode().split()[0]==git('rev-parse','HEAD').decode().strip()
-              gh('--method','DELETE',base+str(i))
-              r=s.run(['gh','api',base+str(i)],capture_output=True,text=True)
-              assert r.returncode and '404' in r.stderr
-              deleted.append(i)
+          inventory=[]
+          for page in json.loads(gh('--paginate','--slurp','repos/biblebook-study/yourbiblebook/actions/artifacts?per_page=100')):
+              inventory.extend(page['artifacts'])
+          ids={x['id'] for x in inventory}
+          assert all(i in ids for i in backups)
+          absent=[i for i in allowed if i not in ids]
+          retained=[i for i in allowed if i in ids]
+          assert git('ls-remote','origin','refs/heads/study').decode().split()[0]==git('rev-parse','HEAD').decode().strip()
+          git('rm','.github/workflows/delete-reviewed-parquet.yml')
           for i in backups: assert json.loads(gh(base+str(i)))['id']==i
           verify()
           p=Path('RESTORATION_CHECKPOINT.md')
-          p.write_text(p.read_text()+'\n## Удаление проверенных диагностических архивов\n\nУдалены диагностические архивы после проверки содержимого и зависимостей: '+str(deleted)+'. Все пять резервных копий и 554 файла сайта сохранены. Остальные архивы сохранены. Удалены завершённые сценарии: '+str(list(obsolete))+' .\n')
+          p.write_text(p.read_text()+'\n## Удаление проверенных диагностических архивов\n\nПо актуальному API отсутствуют архивы '+str(absent)+'; причина исчезновения не установлена. Сохранены оставшиеся '+str(retained)+'. Завершённый сценарий delete-reviewed-parquet.yml удалён. Все пять резервных копий и 554 файла сайта сохранены. Остальные архивы сохранены. Удалены завершённые сценарии: '+str(list(obsolete))+' .\n')
           git('add',str(p))
-          assert set(git('diff','--cached','--name-only').decode().splitlines())=={str(p)}|{'.github/workflows/'+n for n in obsolete}
+          assert set(git('diff','--cached','--name-only').decode().splitlines())=={str(p),'.github/workflows/delete-reviewed-parquet.yml'}
           git('config','user.name','github-actions[bot]')
           git('config','user.email','41898282+github-actions[bot]@users.noreply.github.com')
           git('commit','-m','Record verified diagnostic artifact deletion')
