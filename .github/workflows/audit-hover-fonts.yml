@@ -1,0 +1,84 @@
+name: Audit hover navigation and internal fonts
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-hover-fonts.yml']
+permissions:
+  contents: write
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - run: pip install playwright && python -m playwright install --with-deps chromium
+      - run: |
+          python - <<'PY'
+          import json,threading,http.server,functools,re
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          root=Path.cwd()
+          class Handler(http.server.SimpleHTTPRequestHandler):
+              def log_message(self,*args):pass
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Handler,directory=str(root.parent)))
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          server2=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Handler,directory=str(root)))
+          threading.Thread(target=server2.serve_forever,daemon=True).start()
+          base=f'http://127.0.0.1:{server.server_port}/{root.name}/'
+          base2=f'http://127.0.0.1:{server2.server_port}/'
+          pages=sorted(p for p in root.rglob('*.html') if '.git' not in p.parts)
+          css=[str(p.relative_to(root)) for p in root.rglob('*.css') if re.search(r'Oranienbaum',p.read_text(errors='replace'),re.I)]
+          results={'css_mentioning_Oranienbaum':css,'modes':{}}
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch()
+              for mode,prefix in [('file',root.as_uri()+'/'),('root',base2),('subdir',base)]:
+                  ctx=browser.new_context()
+                  ctx.route('**/*',lambda route:route.continue_() if route.request.url.startswith(('file:',base,base2,'data:','blob:')) else route.abort())
+                  page=ctx.new_page()
+                  page.goto(prefix+'index.html')
+                  menu=[]
+                  for group in page.locator('#menu li.drop-level').all():
+                      item={}
+                      try:
+                          link=group.locator('a[href]').first
+                          item['target']=link.get_attribute('href')
+                          item['before']=link.is_visible()
+                          group.locator('strong').first.hover(timeout=2000)
+                          page.wait_for_timeout(300)
+                          item['after_hover']=link.is_visible()
+                          if item['after_hover']:
+                              link.click(timeout=2000)
+                              item['landed']=page.url.endswith('/'+item['target'])
+                              page.goto(prefix+'index.html')
+                      except Exception as e:item['error']=str(e)[:250]
+                      menu.append(item)
+                  fonts={}; errors=[]
+                  for p in pages:
+                      rel=p.relative_to(root).as_posix()
+                      try:
+                          page.goto(prefix+rel,wait_until='load',timeout=15000)
+                          data=page.evaluate("""async()=>{await document.fonts.ready;let out={};for(let f of document.fonts){let family=f.family.replace(/["']/g,'');if(!out[family])out[family]={declared:0,loaded:0,failed:0};out[family].declared++;try{await f.load();out[family].loaded++}catch(e){out[family].failed++}}return out}""")
+                          for family,v in data.items():
+                              a=fonts.setdefault(family,{'pages':0,'declared':0,'loaded':0,'failed':0,'example':rel})
+                              a['pages']+=1
+                              for k in ('declared','loaded','failed'):a[k]+=v[k]
+                      except Exception as e:errors.append([rel,str(e)[:250]])
+                  results['modes'][mode]={'menu':menu,'pages':len(pages),'fonts':fonts,'errors':errors}
+                  ctx.close()
+              browser.close()
+          Path('/tmp/hover-fonts.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
+          print(json.dumps(results,ensure_ascii=False))
+          PY
+      - run: |
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          p.write_text(p.read_text()+'\n\n## Проверка меню при наведении и локальных шрифтов\n\n'+Path('/tmp/hover-fonts.json').read_text()+'\nПроверка объявленных шрифтов и их загрузки, не визуального соответствия. Авторские файлы не изменены.\n')
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Record hover and font audit'
+          git push origin HEAD:refs/heads/study
