@@ -17,7 +17,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 8eede512159a745109263412970bb5ae8e70691b
+          test "$(git rev-parse HEAD^)" = 4e48dd7aa5f6a0d4b9d3db6d2b87531881fb9450
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
           test "$(git rev-parse 'study-checkpoint-2026-12-08^{commit}')" = 138b172808d7da38c465843197404b282e698010
           python3 - <<'PY'
@@ -51,10 +51,18 @@ jobs:
           approved=[]
           for i,h in allowed.items():
               if any(str(i) in p.read_text(errors='replace') for p in Path('.github/workflows').glob('*.yml') if p.name not in {'delete-reviewed-parquet.yml','cleanup-parquet-diagnostics.yml','review-parquet-archive-contents.yml'}):
-                  print('Preserved referenced artifact',i); continue
+                  print('Preserved referenced artifact',i,[p.name for p in Path('.github/workflows').glob('*.yml') if str(i) in p.read_text(errors='replace')]); continue
               m=json.loads(gh(base+str(i)))
               assert m['id']==i and 'parquet' in m['name'] and 'diagnostic' in m['name']
-              z=zipfile.ZipFile(io.BytesIO(gh(base+str(i)+'/zip')))
+              data=None
+              for attempt in range(3):
+                  try:
+                      data=gh(base+str(i)+'/zip'); break
+                  except s.CalledProcessError:
+                      time.sleep(3*(attempt+1))
+              if data is None:
+                  print('Preserved unavailable artifact',i); continue
+              z=zipfile.ZipFile(io.BytesIO(data))
               assert z.namelist()==['report.json']
               raw=z.read('report.json')
               assert hashlib.sha256(raw).hexdigest()==h
