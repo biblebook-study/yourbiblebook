@@ -1200,3 +1200,138 @@ main: 709bcf396aa87a9a509173d02de23b39bda52cbf; study до добавления 
 Дальнейшая работа только с веткой study через GitHub Actions.
 ZIP пока не создавать. Поиск отсутствующих изображений 40,6.jpg и 47,8-10.jpg прекратить; не заменять изображения и не удалять ссылки.
 Продолжать только проверку автономности и переносимости, без исправлений авторских файлов.
+
+
+## Проверка меню при наведении и локальных шрифтов
+
+{
+  "css_mentioning_Oranienbaum": [
+    "fonts-local/oranienbaum.css"
+  ],
+  "modes": {
+    "file": {
+      "menu": [
+        {
+          "target": "chast-pervaya-spasenie.html",
+          "before": false,
+          "after_hover": true,
+          "landed": true
+        },
+        {
+          "target": "khram-iezekiilya-40.html",
+          "before": false,
+          "after_hover": true,
+          "landed": true
+        }
+      ],
+      "pages": 309,
+      "fonts": {
+        "PT Sans": {
+          "pages": 307,
+          "declared": 1228,
+          "loaded": 1228,
+          "failed": 0,
+          "example": "001.html"
+        },
+        "FontAwesome": {
+          "pages": 307,
+          "declared": 307,
+          "loaded": 0,
+          "failed": 307,
+          "example": "001.html"
+        },
+        "Oranienbaum": {
+          "pages": 306,
+          "declared": 1224,
+          "loaded": 1224,
+          "failed": 0,
+          "example": "001.html"
+        }
+      },
+      "errors": []
+    },
+    "root": {
+      "menu": [
+        {
+          "target": "chast-pervaya-spasenie.html",
+          "before": false,
+          "after_hover": true,
+          "landed": true
+        },
+        {
+          "target": "khram-iezekiilya-40.html",
+          "before": false,
+          "after_hover": true,
+          "landed": true
+        }
+      ],
+      "pages": 309,
+      "fonts": {
+        "PT Sans": {
+          "pages": 307,
+          "declared": 1228,
+          "loaded": 1228,
+          "failed": 0,
+          "example": "001.html"
+        },
+        "FontAwesome": {
+          "pages": 307,
+          "declared": 307,
+          "loaded": 0,
+          "failed": 307,
+          "example": "001.html"
+        },
+        "Oranienbaum": {
+          "pages": 306,
+          "declared": 1224,
+          "loaded": 1224,
+          "failed": 0,
+          "example": "001.html"
+        }
+      },
+      "errors": []
+    },
+    "subdir": {
+      "menu": [
+        {
+          "target": "chast-pervaya-spasenie.html",
+          "before": false,
+          "after_hover": true,
+          "landed": true
+        },
+        {
+          "target": "khram-iezekiilya-40.html",
+          "before": false,
+          "after_hover": true,
+          "landed": true
+        }
+      ],
+      "pages": 309,
+      "fonts": {
+        "PT Sans": {
+          "pages": 307,
+          "declared": 1228,
+          "loaded": 1228,
+          "failed": 0,
+          "example": "001.html"
+        },
+        "FontAwesome": {
+          "pages": 307,
+          "declared": 307,
+          "loaded": 0,
+          "failed": 307,
+          "example": "001.html"
+        },
+        "Oranienbaum": {
+          "pages": 306,
+          "declared": 1224,
+          "loaded": 1224,
+          "failed": 0,
+          "example": "001.html"
+        }
+      },
+      "errors": []
+    }
+  }
+}
+Проверка объявленных шрифтов и их загрузки, не визуального соответствия. Авторские файлы не изменены.
