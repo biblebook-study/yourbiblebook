@@ -1,0 +1,62 @@
+name: Audit FontAwesome and record work rules
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-fontawesome-rules.yml']
+permissions:
+  contents: write
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - run: pip install playwright && python -m playwright install --with-deps chromium
+      - run: |
+          python - <<'PY'
+          import json,re
+          from pathlib import Path
+          from urllib.parse import unquote
+          from playwright.sync_api import sync_playwright
+          root=Path.cwd()
+          css=root/'css/common_6f6c.css'
+          block=re.search(r"@font-face\s*\{[^}]*font-family:\s*'FontAwesome'[^}]*\}",css.read_text()).group()
+          files=[]
+          for url in re.findall(r"url\(['\"]?([^)'\"]+)",block):
+              p=css.parent/unquote(url)
+              files.append({'url':url,'exists':p.is_file(),'bytes':p.stat().st_size if p.is_file() else None,'signature':p.read_bytes()[:24].hex() if p.is_file() else None})
+          pages=sorted(root.rglob('*.html'))
+          used=[]; errors=[]; requests=[]
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch()
+              ctx=browser.new_context()
+              ctx.route('**/*',lambda r:r.continue_() if r.request.url.startswith(('file:','data:','blob:')) else r.abort())
+              page=ctx.new_page()
+              page.on('requestfailed',lambda r:requests.append([r.url,r.failure]) if 'fontawesome' in r.url.lower() else None)
+              for p in pages:
+                  try:
+                      page.goto(p.as_uri(),wait_until='load',timeout=15000)
+                      hits=page.evaluate("""()=>{let out=[];for(let e of document.querySelectorAll('body *')){for(let pseudo of [null,'::before','::after']){let s=getComputedStyle(e,pseudo);if(!s.fontFamily.toLowerCase().includes('fontawesome'))continue;if(pseudo&&['none','normal','""'].includes(s.content))continue;if(!pseudo&&!e.textContent.trim())continue;let visible=!!e.getClientRects().length&&s.visibility!=='hidden'&&s.display!=='none';out.push({tag:e.tagName,cls:String(e.className),pseudo,content:pseudo?s.content:e.textContent.slice(0,40),visible})}}return out}""")
+                      if hits:used.append({'page':str(p.relative_to(root)),'count':len(hits),'visible':sum(h['visible'] for h in hits),'examples':hits[:8]})
+                  except Exception as e:errors.append([str(p.relative_to(root)),str(e)[:250]])
+              page.goto((root/'index.html').as_uri())
+              load=page.evaluate("""async()=>{let f=[...document.fonts].find(f=>f.family.includes('FontAwesome'));if(!f)return 'not declared';try{await f.load();return f.status}catch(e){return String(e)}}""")
+              browser.close()
+          report={'pages':len(pages),'font_sources':files,'computed_usage':used,'errors':errors,'failed_requests':requests[:30],'forced_load':load}
+          Path('/tmp/fontawesome.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print(json.dumps(report,ensure_ascii=False))
+          PY
+      - run: |
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          p.write_text(p.read_text()+'\n\n## Правила дальнейшей работы и диагностика FontAwesome\n\nРаботать точно, ошибок не допускать. Проверять фактические результаты, не делать неподтверждённых выводов. Авторский сайт не изменять. Работать только с study через GitHub Actions. Обе ветки сохранить. ZIP не создавать. Поиск отсутствующих изображений не возобновлять. Подтверждённые результаты записывать в контрольную точку. Не повторять завершённые проверки без необходимости. Сохранность сайта — главный приоритет.\nПубликация 48084588019 подтверждена API.\n'+Path('/tmp/fontawesome.json').read_text()+'\nДиагностика вычисленных CSS-стилей в Chromium file://; визуальное соответствие не оценивалось.\n')
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Record work rules and FontAwesome audit'
+          git push origin HEAD:refs/heads/study
