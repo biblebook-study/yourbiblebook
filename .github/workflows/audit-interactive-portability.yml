@@ -1,0 +1,115 @@
+name: Audit interactive portability
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-interactive-portability.yml']
+permissions:
+  contents: write
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - run: pip install playwright && python -m playwright install --with-deps chromium
+      - name: Test actual interactions
+        run: |
+          python - <<'PY'
+          import json,threading,http.server,functools
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          root=Path.cwd()
+          class Handler(http.server.SimpleHTTPRequestHandler):
+              def translate_path(self,path):
+                  if path.startswith('/portable/'):path=path[len('/portable'):]
+                  return super().translate_path(path)
+              def log_message(self,*args):pass
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Handler,directory=str(root)))
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          base=f'http://127.0.0.1:{server.server_port}'
+          results={}
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch()
+              for mode in ('file','root','subdir'):
+                  ctx=browser.new_context()
+                  blocked=[]; errors=[]; fonts=[]
+                  def route_request(route):
+                      if route.request.url.startswith(('file:',base,'data:','blob:')):route.continue_()
+                      else:
+                          blocked.append(route.request.url)
+                          route.abort()
+                  ctx.route('**/*',route_request)
+                  page=ctx.new_page()
+                  page.on('pageerror',lambda e:errors.append(str(e)))
+                  page.on('response',lambda r:fonts.append([r.url,r.status]) if r.request.resource_type=='font' else None)
+                  url=(root/'index.html').as_uri() if mode=='file' else base+('/portable/' if mode=='subdir' else '/')+'index.html'
+                  page.goto(url,wait_until='load')
+                  report={}
+                  report['fonts']=page.evaluate("""async()=>{await document.fonts.ready;let out={};for(let family of ['PT Sans','Oranienbaum']){let faces=[...document.fonts].filter(f=>f.family.replace(/["']/g,'')===family);let loaded=[];for(let f of faces){try{await f.load();loaded.push(f.status)}catch(e){loaded.push(String(e))}}out[family]={declared:faces.length,loaded};}return out}""")
+                  active=page.locator('#slider-box > .local-active')
+                  report['slider_count']=page.locator('#slider-box > li').count()
+                  report['slider_before']=active.evaluate('(e)=>Array.from(e.parentElement.children).indexOf(e)') if active.count()==1 else None
+                  page.wait_for_timeout(3800)
+                  report['slider_after']=active.evaluate('(e)=>Array.from(e.parentElement.children).indexOf(e)') if active.count()==1 else None
+                  report['slider_images']=page.locator('#slider-box img').evaluate_all('(imgs)=>imgs.map(i=>({src:i.getAttribute("src"),loaded:i.complete&&i.naturalWidth>0}))')
+                  for name in ('next','prev'):
+                      button=page.locator('.slider-'+name).first
+                      item={'visible':button.is_visible()}
+                      if item['visible']:
+                          try:
+                              before=active.evaluate('(e)=>Array.from(e.parentElement.children).indexOf(e)')
+                              button.click(timeout=1000)
+                              after=active.evaluate('(e)=>Array.from(e.parentElement.children).indexOf(e)')
+                              item.update(before=before,after=after)
+                          except Exception as e:item['error']=str(e)[:250]
+                      report['slider_'+name]=item
+                  toggles=[]
+                  for t in page.locator('#menu .menu__toggler').all():
+                      item={'visible':t.is_visible()}
+                      if item['visible']:
+                          try:
+                              state=lambda:t.evaluate("(e)=>({class:e.className,parent:e.parentElement.className,visible:[...e.parentElement.querySelectorAll('ul')].map(u=>!!u.getClientRects().length)})")
+                              item['before']=state()
+                              t.click(timeout=1500)
+                              page.wait_for_timeout(350)
+                              item['after']=state()
+                              t.click(timeout=1500)
+                          except Exception as e:item['error']=str(e)[:250]
+                      toggles.append(item)
+                  report['menu_toggles']=toggles
+                  nav=[]
+                  for href in ['chast-pervaya-spasenie.html','articles.html','contacts.html']:
+                      page.goto(url,wait_until='load')
+                      a=page.locator('#menu a[href="'+href+'"]').first
+                      item={'target':href,'visible':a.is_visible()}
+                      try:
+                          a.click(timeout=1500)
+                          item['landed']=page.url.endswith('/'+href)
+                          page.go_back(wait_until='load')
+                          item['back']=page.url==url
+                      except Exception as e:item['error']=str(e)[:250]
+                      nav.append(item)
+                  report['navigation']=nav
+                  report['font_responses']=fonts
+                  report['blocked_external']=blocked
+                  report['js_errors']=errors
+                  results[mode]=report
+                  ctx.close()
+              browser.close()
+          Path('/tmp/interactive.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
+          print(json.dumps(results,ensure_ascii=False))
+          PY
+      - name: Record actual results only
+        run: |
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          p.write_text(p.read_text()+'\n\n## Интерактивная проверка автономности без ZIP\n\n'+Path('/tmp/interactive.json').read_text()+'\nПроверены выбранные взаимодействия Chromium; публикация 48075835661 подтверждена API. Авторские файлы не менялись.\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- RESTORATION_CHECKPOINT.md
+          git commit -m 'Record interactive portability results'
+          git push origin HEAD:refs/heads/study
