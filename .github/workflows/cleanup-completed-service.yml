@@ -1,0 +1,47 @@
+name: Remove completed one-time service workflows
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/cleanup-completed-service.yml']
+permissions:
+  contents: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 1b9c9916b8f46c6a48003bef8424618ea4271445
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
+          test "$(git rev-parse 'study-checkpoint-2026-12-08^{commit}')" = 138b172808d7da38c465843197404b282e698010
+          test -z "$(git diff --name-only 138b172808d7da38c465843197404b282e698010 HEAD -- . ':!.github' ':!RESTORATION_CHECKPOINT.md')"
+          python3 - <<'PY'
+          import subprocess as s
+          from pathlib import Path
+          files={'record-preservation-conclusion.yml':'87e0e7497c1031a43a150cff459566638942883d','record-recovery-instructions.yml':'9410d0d4c9cf5f2891c0b64b9aa11dbba6691e18'}
+          for n,h in files.items():
+              p='.github/workflows/'+n
+              assert s.check_output(['git','hash-object',p],text=True).strip()==h
+              for other in Path('.github').rglob('*'):
+                  if other.is_file() and other.name not in (n,'cleanup-completed-service.yml'):
+                      assert n not in other.read_text(errors='replace'),str(other)
+          p=Path('RESTORATION_CHECKPOINT.md')
+          t=p.read_text()
+          assert '## Полная инструкция безопасного восстановления study' in t
+          assert 'Run 48104719257 success' in t
+          for n in files: s.check_call(['git','rm','.github/workflows/'+n])
+          p.write_text(t+'\n## Очистка завершённых служебных сценариев\n\nУдалены из текущей study два одноразовых сценария записи: record-preservation-conclusion.yml и record-recovery-instructions.yml. Результаты записаны, история Git сохранена. Артефакты и авторские файлы не удалялись.\n')
+          s.check_call(['git','add',str(p)])
+          expected={'.github/workflows/'+n for n in files}|{str(p)}
+          assert set(s.check_output(['git','diff','--cached','--name-only'],text=True).splitlines())==expected
+          PY
+          test "$(git ls-remote origin refs/heads/study | cut -f1)" = "$(git rev-parse HEAD)"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Remove two completed one-time recording workflows'
+          git push origin HEAD:refs/heads/study
+          test -z "$(git diff --name-only 138b172808d7da38c465843197404b282e698010 HEAD -- . ':!.github' ':!RESTORATION_CHECKPOINT.md')"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
