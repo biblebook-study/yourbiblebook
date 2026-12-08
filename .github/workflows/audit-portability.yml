@@ -1,0 +1,87 @@
+name: Audit offline and hosting portability
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-portability.yml']
+permissions:
+  contents: write
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - run: pip install playwright beautifulsoup4 && python -m playwright install --with-deps chromium
+      - name: Audit without modifying site
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from bs4 import BeautifulSoup
+          from urllib.parse import urlsplit,unquote
+          import json,subprocess,threading,http.server,functools
+          from playwright.sync_api import sync_playwright
+          root=Path.cwd()
+          pages=sorted(p for p in root.rglob('*.html') if '.git' not in p.parts)
+          missing=[]; external=[]; absolute=[]
+          for p in pages:
+              soup=BeautifulSoup(p.read_bytes(),'html.parser')
+              for tag in soup.find_all(True):
+                  for attr in ('src','href','poster'):
+                      v=tag.get(attr)
+                      if not isinstance(v,str) or not v or v.startswith('#'):continue
+                      u=urlsplit(v)
+                      if u.scheme or u.netloc:
+                          if tag.name!='a' and u.scheme not in ('data','mailto','tel'):external.append([str(p.relative_to(root)),tag.name,v])
+                          continue
+                      if not u.path:continue
+                      if u.path.startswith('/'):absolute.append([str(p.relative_to(root)),v])
+                      q=(root/u.path.lstrip('/') if u.path.startswith('/') else p.parent/u.path)
+                      q=Path(unquote(str(q)))
+                      if q.is_dir():q=q/'index.html'
+                      if not q.exists():missing.append([str(p.relative_to(root)),v])
+          class Handler(http.server.SimpleHTTPRequestHandler):
+              def translate_path(self,path):
+                  if path.startswith('/portable/'):path=path[len('/portable'):]
+                  return super().translate_path(path)
+              def log_message(self,*args):pass
+          server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Handler,directory=str(root)))
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          base=f'http://127.0.0.1:{server.server_port}'
+          results={}
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch()
+              for mode in ('file','root','subdir'):
+                  ctx=browser.new_context()
+                  ctx.route('**/*',lambda route:route.continue_() if route.request.url.startswith(('file:',base,'data:','blob:')) else route.abort())
+                  page=ctx.new_page()
+                  failures=[]; errors=[]; broken=[]; navigation=[]
+                  page.on('requestfailed',lambda req:failures.append([req.url,req.failure]))
+                  page.on('response',lambda res:failures.append([res.url,res.status]) if res.status>=400 else None)
+                  page.on('pageerror',lambda err:errors.append(str(err)))
+                  for p in pages:
+                      rel=p.relative_to(root).as_posix()
+                      url=p.as_uri() if mode=='file' else base+('/portable/' if mode=='subdir' else '/')+rel
+                      try:
+                          page.goto(url,wait_until='load',timeout=15000)
+                          for img in page.locator('img').evaluate_all('(imgs)=>imgs.filter(i=>i.complete && !i.naturalWidth).map(i=>i.getAttribute("src"))'):broken.append([rel,img])
+                      except Exception as e:navigation.append([rel,str(e)[:250]])
+                  results[mode]={'pages':len(pages),'navigation_errors':navigation,'failed_requests':failures,'js_errors':errors,'broken_images':broken}
+                  ctx.close()
+              browser.close()
+          report={'html':len(pages),'missing':missing,'external_resources':external,'root_absolute':absolute,'browser':results}
+          print(json.dumps(report,ensure_ascii=False))
+          Path('/tmp/portability.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          PY
+      - name: Record actual audit
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          p.write_text(p.read_text()+'\n\n## Проверка автономности и хостинга (без ZIP)\n\n'+Path('/tmp/portability.json').read_text()+'\nПроверка загрузки страниц Chromium; интерактивность меню и слайдера отдельно не подтверждена. Авторские файлы не изменялись.\n')
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- RESTORATION_CHECKPOINT.md
+          git commit -m 'Record offline and hosting portability audit'
+          git push origin HEAD:refs/heads/study
