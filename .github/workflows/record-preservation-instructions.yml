@@ -1,0 +1,31 @@
+name: Record preservation instructions
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/record-preservation-instructions.yml']
+permissions:
+  contents: write
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - run: |
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
+          cat >> RESTORATION_CHECKPOINT.md <<'EOF'
+
+          ## Новые обязательные распоряжения пользователя
+
+          Авторский сайт не изменять. Обе ветки main и study сохранить.
+          Дальнейшая работа только с веткой study через GitHub Actions.
+          ZIP пока не создавать. Поиск отсутствующих изображений 40,6.jpg и 47,8-10.jpg прекратить; не заменять изображения и не удалять ссылки.
+          Продолжать только проверку автономности и переносимости, без исправлений авторских файлов.
+          EOF
+          git add -- RESTORATION_CHECKPOINT.md
+          test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Record user preservation instructions'
+          git push origin HEAD:refs/heads/study
