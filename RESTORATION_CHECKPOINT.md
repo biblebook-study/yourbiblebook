@@ -780,3 +780,100 @@ main: 709bcf396aa87a9a509173d02de23b39bda52cbf; study до добавления 
 - По журналам 47577162144 и 47732240784 поиск по четырем префиксам каталогов независимо от имени остается незавершенным; полные индексы повторно не загружать. Подтвержденных новых архивных ответов нет.
 - Локальный проект audit-cdx-four-identifiers.yml прочитан: workflow_dispatch, guard study, contents: read, четыре последовательных запроса, пауза 5 с, timeout 35 с, лимит ответа 1 МиБ, limit=1000, запрет перенаправлений, job 5 минут, JSON artifact 7 дней. В репозиторий не добавлен и не запущен. Для запуска только в study рассмотреть push с фильтром ветки и собственного пути; перед добавлением проверить синтаксис и ограничения. Не считать подготовку выполненным поиском.
 - Следующий этап: безопасный запуск четырех целевых запросов, проверка фактических ответов и фиксация результата. Main, авторский сайт, оформление и резервные копии не изменять. Новые резервные копии только с разрешения.
+
+
+## Проверка автономности и хостинга (без ZIP)
+
+{
+  "html": 309,
+  "missing": [
+    [
+      "khram-iezekiilya-40.html",
+      "_s/i/u/e2/5db416bcda11e38efd91e7c45aa83f/-/40%2C6.jpg"
+    ],
+    [
+      "khram-iezekiilya-glava-47.html",
+      "_s/i/u/af/f1aa58be4411e3815032d0c45aa83f/-/47%2C8-10.jpg"
+    ]
+  ],
+  "external_resources": [],
+  "root_absolute": [],
+  "browser": {
+    "file": {
+      "pages": 309,
+      "navigation_errors": [],
+      "failed_requests": [
+        [
+          "file:///home/runner/work/yourbiblebook/yourbiblebook/_s/i/u/e2/5db416bcda11e38efd91e7c45aa83f/-/40%2C6.jpg",
+          "net::ERR_FILE_NOT_FOUND"
+        ],
+        [
+          "file:///home/runner/work/yourbiblebook/yourbiblebook/_s/i/u/af/f1aa58be4411e3815032d0c45aa83f/-/47%2C8-10.jpg",
+          "net::ERR_FILE_NOT_FOUND"
+        ]
+      ],
+      "js_errors": [],
+      "broken_images": [
+        [
+          "khram-iezekiilya-40.html",
+          "_s/i/u/e2/5db416bcda11e38efd91e7c45aa83f/-/40%2C6.jpg"
+        ],
+        [
+          "khram-iezekiilya-glava-47.html",
+          "_s/i/u/af/f1aa58be4411e3815032d0c45aa83f/-/47%2C8-10.jpg"
+        ]
+      ]
+    },
+    "root": {
+      "pages": 309,
+      "navigation_errors": [],
+      "failed_requests": [
+        [
+          "http://127.0.0.1:42673/_s/i/u/e2/5db416bcda11e38efd91e7c45aa83f/-/40%2C6.jpg",
+          404
+        ],
+        [
+          "http://127.0.0.1:42673/_s/i/u/af/f1aa58be4411e3815032d0c45aa83f/-/47%2C8-10.jpg",
+          404
+        ]
+      ],
+      "js_errors": [],
+      "broken_images": [
+        [
+          "khram-iezekiilya-40.html",
+          "_s/i/u/e2/5db416bcda11e38efd91e7c45aa83f/-/40%2C6.jpg"
+        ],
+        [
+          "khram-iezekiilya-glava-47.html",
+          "_s/i/u/af/f1aa58be4411e3815032d0c45aa83f/-/47%2C8-10.jpg"
+        ]
+      ]
+    },
+    "subdir": {
+      "pages": 309,
+      "navigation_errors": [],
+      "failed_requests": [
+        [
+          "http://127.0.0.1:42673/portable/_s/i/u/e2/5db416bcda11e38efd91e7c45aa83f/-/40%2C6.jpg",
+          404
+        ],
+        [
+          "http://127.0.0.1:42673/portable/_s/i/u/af/f1aa58be4411e3815032d0c45aa83f/-/47%2C8-10.jpg",
+          404
+        ]
+      ],
+      "js_errors": [],
+      "broken_images": [
+        [
+          "khram-iezekiilya-40.html",
+          "_s/i/u/e2/5db416bcda11e38efd91e7c45aa83f/-/40%2C6.jpg"
+        ],
+        [
+          "khram-iezekiilya-glava-47.html",
+          "_s/i/u/af/f1aa58be4411e3815032d0c45aa83f/-/47%2C8-10.jpg"
+        ]
+      ]
+    }
+  }
+}
+Проверка загрузки страниц Chromium; интерактивность меню и слайдера отдельно не подтверждена. Авторские файлы не изменялись.
