@@ -17,12 +17,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = ff9ce8293d49a3b1e6d1ca96730aa7e398605ea1
+          test "$(git rev-parse HEAD^)" = e86f9c53747765b66e2828f7c19cb00fe72958d7
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
           test "$(git rev-parse 'study-checkpoint-2026-12-08^{commit}')" = 138b172808d7da38c465843197404b282e698010
           test -z "$(git diff --name-only 138b172808d7da38c465843197404b282e698010 HEAD -- . ':!.github' ':!RESTORATION_CHECKPOINT.md')"
           python3 - <<'PY'
-          import subprocess as s,json,zipfile,io
+          import subprocess as s,json,zipfile,io,time
           from pathlib import Path
           def gh(*args): return s.check_output(['gh','api',*args])
           files={'audit-parquet-sixty.yml':'adcf59e0ff6c65b578786e5d732ef95df6019bb2','audit-parquet-sixty-second.yml':'8327ffd0baaafb3f7f8e91a650d5d6983e4c0d5d','audit-parquet-sixty-third.yml':'9db3afcd66bd6f25cac0471897bce09f188f8abc','audit-parquet-final-75.yml':'994503e23005310c57390975af3418c2be6aadfe','audit-parquet-next-batch.yml':'48d5779b9be955d7c45a3b70f71814395e514c98'}
@@ -40,7 +40,15 @@ jobs:
           for i,(name,run) in candidates.items():
               m=json.loads(gh(base+str(i)))
               assert m['name']==name and m['workflow_run']['id']==run
-              z=zipfile.ZipFile(io.BytesIO(gh(base+str(i)+'/zip')))
+              data=None
+              for attempt in range(3):
+                  try:
+                      data=gh(base+str(i)+'/zip'); break
+                  except s.CalledProcessError:
+                      time.sleep(3*(attempt+1))
+              if data is None:
+                  print('Preserved unavailable artifact',i); continue
+              z=zipfile.ZipFile(io.BytesIO(data))
               if z.namelist()!=['report.json']: continue
               report=json.loads(z.read('report.json'))
               if any(v==report for v in objects(old)): approved.append(i)
