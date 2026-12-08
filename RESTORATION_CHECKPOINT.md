@@ -1400,3 +1400,73 @@ ZIP пока не создавать. Поиск отсутствующих из
   "forced_load": "NetworkError: A network error occurred."
 }
 Диагностика вычисленных CSS-стилей в Chromium file://; визуальное соответствие не оценивалось.
+
+
+## Проверка рекламы, аналитики и внешних зависимостей
+
+{
+  "pages": 309,
+  "active_external_attributes": [],
+  "external_author_link_domains": {},
+  "data_attribute_domains": {
+    "yehezkeel.narod.ru": 5,
+    "youtu.be": 9,
+    "www.youtube.com": 5
+  },
+  "ad_analytics_marker_counts": {},
+  "marker_examples": [],
+  "code_url_count": 12,
+  "code_urls": [
+    [
+      "_s/ba9eee319a1bcda533de62866f16255d3c3974bd/js/vendors/require.js",
+      "http://github.com/jrburke/requirejs"
+    ],
+    [
+      "_s/ba9eee319a1bcda533de62866f16255d3c3974bd/js/vendors/require.js",
+      "http://requirejs.org/docs/errors.html#"
+    ],
+    [
+      "_s/ba9eee319a1bcda533de62866f16255d3c3974bd/js/vendors/require.js",
+      "http://www.w3.org/1999/xhtml"
+    ],
+    [
+      "css/common_6f6c.css",
+      "http://www.w3.org/2000/svg"
+    ],
+    [
+      "css/common_6f6c.css",
+      "http://www.w3.org/2000/svg"
+    ],
+    [
+      "css/common_6f6c.css",
+      "http://www.w3.org/2000/svg"
+    ],
+    [
+      "css/common_6f6c.css",
+      "http://www.w3.org/2000/svg"
+    ],
+    [
+      "css/common_6f6c.css",
+      "http://jqueryui.com"
+    ],
+    [
+      "css/common_6f6c.css",
+      "http://jqueryui.com/themeroller/?ffDefault=Verdana%2CArial%2Csans-serif&fwDefault=normal&fsDefault=1.1em&cornerRadius=4px&bgColorHeader=cccccc&bgTextureHeader=highlight_soft&bgImgOpacityHeader=75&borderColorHeader=aaaaaa&fcHeader=222222&iconColorHeader=222222&bgColorContent=ffffff&bgTextureContent=f"
+    ],
+    [
+      "css/common_6f6c.css",
+      "http://fontawesome.io"
+    ],
+    [
+      "css/common_6f6c.css",
+      "http://fontawesome.io/license"
+    ],
+    [
+      "css/common_6f6c.css",
+      "http://bourbon.io"
+    ]
+  ],
+  "blocked_network_requests": [],
+  "navigation_errors": []
+}
+Статическая проверка и загрузка Chromium file:// с блокировкой HTTP(S); главная страница дополнительно 8 секунд. Совпадения строк не доказывают активность. Не проверены все возможные взаимодействия и отложенные события. Авторские файлы не изменены.
