@@ -877,3 +877,319 @@ main: 709bcf396aa87a9a509173d02de23b39bda52cbf; study до добавления 
   }
 }
 Проверка загрузки страниц Chromium; интерактивность меню и слайдера отдельно не подтверждена. Авторские файлы не изменялись.
+
+
+## Интерактивная проверка автономности без ZIP
+
+{
+  "file": {
+    "fonts": {
+      "PT Sans": {
+        "declared": 4,
+        "loaded": [
+          "loaded",
+          "loaded",
+          "loaded",
+          "loaded"
+        ]
+      },
+      "Oranienbaum": {
+        "declared": 0,
+        "loaded": []
+      }
+    },
+    "slider_count": 7,
+    "slider_before": 0,
+    "slider_after": 1,
+    "slider_images": [
+      {
+        "src": "_s/i/u/pic/09/79b13a117211e48e328b254019a22d/-/001.jpg",
+        "loaded": true
+      },
+      {
+        "src": "_s/i/u/pic/0b/1f420c117211e48e328b254019a22d/-/05.jpg",
+        "loaded": true
+      },
+      {
+        "src": "_s/i/u/pic/0b/94db2a117211e48e328b254019a22d/-/03.jpg",
+        "loaded": true
+      },
+      {
+        "src": "_s/i/u/pic/0b/c2bd10117211e492bd8b254019a22d/-/06.jpg",
+        "loaded": true
+      },
+      {
+        "src": "_s/i/u/pic/0c/45301a117211e492bd8b254019a22d/-/02.jpg",
+        "loaded": true
+      },
+      {
+        "src": "_s/i/u/pic/0d/03b058117211e492bd8b254019a22d/-/01.jpg",
+        "loaded": true
+      },
+      {
+        "src": "_s/i/u/pic/0e/24c788117211e492bd8b254019a22d/-/04.jpg",
+        "loaded": true
+      }
+    ],
+    "slider_next": {
+      "visible": false
+    },
+    "slider_prev": {
+      "visible": false
+    },
+    "menu_toggles": [
+      {
+        "visible": false
+      },
+      {
+        "visible": false
+      }
+    ],
+    "navigation": [
+      {
+        "target": "chast-pervaya-spasenie.html",
+        "visible": false,
+        "error": "Locator.click: Timeout 1500ms exceeded.\nCall log:\n  - waiting for locator(\"#menu a[href=\\\"chast-pervaya-spasenie.html\\\"]\").first\n    - locator resolved to <a class=\"menu__item__link\" href=\"chast-pervaya-spasenie.html\">…</a>\n  - attempting click actio"
+      },
+      {
+        "target": "articles.html",
+        "visible": true,
+        "landed": true,
+        "back": true
+      },
+      {
+        "target": "contacts.html",
+        "visible": true,
+        "landed": true,
+        "back": true
+      }
+    ],
+    "font_responses": [
+      [
+        "file:///home/runner/work/yourbiblebook/yourbiblebook/fonts-local/a456e541d46212de8f58.woff2",
+        200
+      ],
+      [
+        "file:///home/runner/work/yourbiblebook/yourbiblebook/fonts-local/f283e584f001db04b39f.woff2",
+        200
+      ],
+      [
+        "file:///home/runner/work/yourbiblebook/yourbiblebook/fonts-local/94dc178a50c462bb9b38.woff2",
+        200
+      ],
+      [
+        "file:///home/runner/work/yourbiblebook/yourbiblebook/fonts-local/2dea6190c113af617923.woff2",
+        200
+      ]
+    ],
+    "blocked_external": [],
+    "js_errors": []
+  },
+  "root": {
+    "fonts": {
+      "PT Sans": {
+        "declared": 4,
+        "loaded": [
+          "loaded",
+          "loaded",
+          "loaded",
+          "loaded"
+        ]
+      },
+      "Oranienbaum": {
+        "declared": 0,
+        "loaded": []
+      }
+    },
+    "slider_count": 7,
+    "slider_before": 0,
+    "slider_after": 1,
+    "slider_images": [
+      {
+        "src": "_s/i/u/pic/09/79b13a117211e48e328b254019a22d/-/001.jpg",
+        "loaded": true
+      },
+      {
+        "src": "_s/i/u/pic/0b/1f420c117211e48e328b254019a22d/-/05.jpg",
+        "loaded": true
+      },
+      {
+        "src": "_s/i/u/pic/0b/94db2a117211e48e328b254019a22d/-/03.jpg",
+        "loaded": true
+      },
+      {
+        "src": "_s/i/u/pic/0b/c2bd10117211e492bd8b254019a22d/-/06.jpg",
+        "loaded": true
+      },
+      {
+        "src": "_s/i/u/pic/0c/45301a117211e492bd8b254019a22d/-/02.jpg",
+        "loaded": true
+      },
+      {
+        "src": "_s/i/u/pic/0d/03b058117211e492bd8b254019a22d/-/01.jpg",
+        "loaded": true
+      },
+      {
+        "src": "_s/i/u/pic/0e/24c788117211e492bd8b254019a22d/-/04.jpg",
+        "loaded": true
+      }
+    ],
+    "slider_next": {
+      "visible": false
+    },
+    "slider_prev": {
+      "visible": false
+    },
+    "menu_toggles": [
+      {
+        "visible": false
+      },
+      {
+        "visible": false
+      }
+    ],
+    "navigation": [
+      {
+        "target": "chast-pervaya-spasenie.html",
+        "visible": false,
+        "error": "Locator.click: Timeout 1500ms exceeded.\nCall log:\n  - waiting for locator(\"#menu a[href=\\\"chast-pervaya-spasenie.html\\\"]\").first\n    - locator resolved to <a class=\"menu__item__link\" href=\"chast-pervaya-spasenie.html\">…</a>\n  - attempting click actio"
+      },
+      {
+        "target": "articles.html",
+        "visible": true,
+        "landed": true,
+        "back": true
+      },
+      {
+        "target": "contacts.html",
+        "visible": true,
+        "landed": true,
+        "back": true
+      }
+    ],
+    "font_responses": [
+      [
+        "http://127.0.0.1:35939/fonts-local/a456e541d46212de8f58.woff2",
+        200
+      ],
+      [
+        "http://127.0.0.1:35939/fonts-local/f283e584f001db04b39f.woff2",
+        200
+      ],
+      [
+        "http://127.0.0.1:35939/fonts-local/94dc178a50c462bb9b38.woff2",
+        200
+      ],
+      [
+        "http://127.0.0.1:35939/fonts-local/2dea6190c113af617923.woff2",
+        200
+      ]
+    ],
+    "blocked_external": [],
+    "js_errors": []
+  },
+  "subdir": {
+    "fonts": {
+      "PT Sans": {
+        "declared": 4,
+        "loaded": [
+          "loaded",
+          "loaded",
+          "loaded",
+          "loaded"
+        ]
+      },
+      "Oranienbaum": {
+        "declared": 0,
+        "loaded": []
+      }
+    },
+    "slider_count": 7,
+    "slider_before": 0,
+    "slider_after": 1,
+    "slider_images": [
+      {
+        "src": "_s/i/u/pic/09/79b13a117211e48e328b254019a22d/-/001.jpg",
+        "loaded": true
+      },
+      {
+        "src": "_s/i/u/pic/0b/1f420c117211e48e328b254019a22d/-/05.jpg",
+        "loaded": true
+      },
+      {
+        "src": "_s/i/u/pic/0b/94db2a117211e48e328b254019a22d/-/03.jpg",
+        "loaded": true
+      },
+      {
+        "src": "_s/i/u/pic/0b/c2bd10117211e492bd8b254019a22d/-/06.jpg",
+        "loaded": true
+      },
+      {
+        "src": "_s/i/u/pic/0c/45301a117211e492bd8b254019a22d/-/02.jpg",
+        "loaded": true
+      },
+      {
+        "src": "_s/i/u/pic/0d/03b058117211e492bd8b254019a22d/-/01.jpg",
+        "loaded": true
+      },
+      {
+        "src": "_s/i/u/pic/0e/24c788117211e492bd8b254019a22d/-/04.jpg",
+        "loaded": true
+      }
+    ],
+    "slider_next": {
+      "visible": false
+    },
+    "slider_prev": {
+      "visible": false
+    },
+    "menu_toggles": [
+      {
+        "visible": false
+      },
+      {
+        "visible": false
+      }
+    ],
+    "navigation": [
+      {
+        "target": "chast-pervaya-spasenie.html",
+        "visible": false,
+        "error": "Locator.click: Timeout 1500ms exceeded.\nCall log:\n  - waiting for locator(\"#menu a[href=\\\"chast-pervaya-spasenie.html\\\"]\").first\n    - locator resolved to <a class=\"menu__item__link\" href=\"chast-pervaya-spasenie.html\">…</a>\n  - attempting click actio"
+      },
+      {
+        "target": "articles.html",
+        "visible": true,
+        "landed": true,
+        "back": true
+      },
+      {
+        "target": "contacts.html",
+        "visible": true,
+        "landed": true,
+        "back": true
+      }
+    ],
+    "font_responses": [
+      [
+        "http://127.0.0.1:35939/portable/fonts-local/a456e541d46212de8f58.woff2",
+        200
+      ],
+      [
+        "http://127.0.0.1:35939/portable/fonts-local/f283e584f001db04b39f.woff2",
+        200
+      ],
+      [
+        "http://127.0.0.1:35939/portable/fonts-local/94dc178a50c462bb9b38.woff2",
+        200
+      ],
+      [
+        "http://127.0.0.1:35939/portable/fonts-local/2dea6190c113af617923.woff2",
+        200
+      ]
+    ],
+    "blocked_external": [],
+    "js_errors": []
+  }
+}
+Проверены выбранные взаимодействия Chromium; публикация 48075835661 подтверждена API. Авторские файлы не менялись.
