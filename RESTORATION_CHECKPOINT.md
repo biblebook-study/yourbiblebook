@@ -1208,3 +1208,7 @@ Run 48104719257 success: проверены 554/554 файла, 309 HTML, бай
 ## Очистка завершённых служебных сценариев
 
 Удалены из текущей study два одноразовых сценария записи: record-preservation-conclusion.yml и record-recovery-instructions.yml. Результаты записаны, история Git сохранена. Артефакты и авторские файлы не удалялись.
+
+## Очистка завершённой диагностики Parquet
+
+Удалённые сценарии: ['audit-parquet-sixty.yml', 'audit-parquet-sixty-second.yml', 'audit-parquet-sixty-third.yml', 'audit-parquet-final-75.yml', 'audit-parquet-next-batch.yml']. Архивы, полностью совпадающие с JSON в сохранённой истории Git и разрешённые к удалению: []. Остальные сохранены.
