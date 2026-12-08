@@ -17,7 +17,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 4e48dd7aa5f6a0d4b9d3db6d2b87531881fb9450
+          test "$(git rev-parse HEAD^)" = dbcce1ce95985eede520eed48dc1ab32d4d14a1c
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
           test "$(git rev-parse 'study-checkpoint-2026-12-08^{commit}')" = 138b172808d7da38c465843197404b282e698010
           python3 - <<'PY'
@@ -48,40 +48,12 @@ jobs:
               assert git('hash-object',p).decode().strip()==h
               assert not any(n in q.read_text(errors='replace') for q in Path('.github').rglob('*') if q.is_file() and q.name not in set(obsolete)|{'delete-reviewed-parquet.yml'})
               git('rm',p)
-          approved=[]
-          for i,h in allowed.items():
-              if any(str(i) in p.read_text(errors='replace') for p in Path('.github/workflows').glob('*.yml') if p.name not in {'delete-reviewed-parquet.yml','cleanup-parquet-diagnostics.yml','review-parquet-archive-contents.yml'}):
-                  print('Preserved referenced artifact',i,[p.name for p in Path('.github/workflows').glob('*.yml') if str(i) in p.read_text(errors='replace')]); continue
-              m=json.loads(gh(base+str(i)))
-              assert m['id']==i and 'parquet' in m['name'] and 'diagnostic' in m['name']
-              data=None
-              for attempt in range(3):
-                  try:
-                      data=gh(base+str(i)+'/zip'); break
-                  except s.CalledProcessError:
-                      time.sleep(3*(attempt+1))
-              if data is None:
-                  print('Preserved unavailable artifact',i); continue
-              z=zipfile.ZipFile(io.BytesIO(data))
-              assert z.namelist()==['report.json']
-              raw=z.read('report.json')
-              assert hashlib.sha256(raw).hexdigest()==h
-              v=json.loads(raw)
-              assert v['url_rows_scanned']==0
-              if any(r.get('candidate') for r in v['classifications']):
-                  print('Preserved candidate evidence',i); continue
-              approved.append(i)
-          assert git('ls-remote','origin','refs/heads/study').decode().split()[0]==git('rev-parse','HEAD').decode().strip()
           deleted=[]
-          for i in approved:
-              gh('--method','DELETE',base+str(i))
-              r=s.run(['gh','api',base+str(i)],capture_output=True,text=True)
-              assert r.returncode and '404' in r.stderr
-              deleted.append(i)
+          assert git('ls-remote','origin','refs/heads/study').decode().split()[0]==git('rev-parse','HEAD').decode().strip()
           for i in backups: assert json.loads(gh(base+str(i)))['id']==i
           verify()
           p=Path('RESTORATION_CHECKPOINT.md')
-          p.write_text(p.read_text()+'\n## Удаление проверенных диагностических архивов\n\nУдалены и проверены по API: '+str(deleted)+'. Только технические JSON без сканирования строк URL и без кандидатов; SHA-256 сверены с run 48110994357. Все пять резервных копий и 554 файла сайта сохранены. Остальные архивы сохранены. Удалены завершённые сценарии: '+str(list(obsolete))+' .\n')
+          p.write_text(p.read_text()+'\n## Удаление проверенных диагностических архивов\n\nАрхивы на этом этапе не удалялись. Очистка завершённых сценариев отделена от проверки архивов. Все пять резервных копий и 554 файла сайта сохранены. Остальные архивы сохранены. Удалены завершённые сценарии: '+str(list(obsolete))+' .\n')
           git('add',str(p))
           assert set(git('diff','--cached','--name-only').decode().splitlines())=={str(p)}|{'.github/workflows/'+n for n in obsolete}
           git('config','user.name','github-actions[bot]')
