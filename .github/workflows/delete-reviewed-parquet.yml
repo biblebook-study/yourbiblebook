@@ -17,7 +17,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 36f816adcfcb7aea178c4bd71e3321e4fda449c8
+          test "$(git rev-parse HEAD^)" = 8eede512159a745109263412970bb5ae8e70691b
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
           test "$(git rev-parse 'study-checkpoint-2026-12-08^{commit}')" = 138b172808d7da38c465843197404b282e698010
           python3 - <<'PY'
@@ -42,6 +42,12 @@ jobs:
           backups=[15938062935,15939490081,15947460266,16000665047,16008977877]
           for i in backups: assert json.loads(gh(base+str(i)))['id']==i
           allowed={16086801357:'491475c3fb8a0292b2ba0b0f456e588258b56f57d15e373942eea33a89f2659e',16086612331:'7bb4cff00a62c9d2b38ca6ca0ab81e5b3467d6382bd9ca5e6ef3ad1567c7b8e5',16086202495:'e9a5bd2450d98a00701d1cf801e5ae926a03163c42a1568d5a92f325f0bcda77',16084966630:'9093599151115433df487c7f00a4a87785570d4f4baa16b44a15213712f8c6be',16082763586:'9c0f3e620432b46a3551e85bb8be50a1d6555d418adca742d24cbeacdf6d1d33'}
+          obsolete={'final-diagnostic-review.yml':'0c4e5d4c9b7259a1692e8a6a598415e1b2660bfd','compact-analytical-records.yml':'bf24372411dbf0d76238fa8ba444949704decf5c','review-cleanup-candidates.yml':'de17b3e9c0a22deaacf870bbcf388d88501e5195','cleanup-completed-service.yml':'7fd66dfba8d0b43f579b6dee1bec1cc131f49cdf'}
+          for n,h in obsolete.items():
+              p='.github/workflows/'+n
+              assert git('hash-object',p).decode().strip()==h
+              assert not any(n in q.read_text(errors='replace') for q in Path('.github').rglob('*') if q.is_file() and q.name not in set(obsolete)|{'delete-reviewed-parquet.yml'})
+              git('rm',p)
           approved=[]
           for i,h in allowed.items():
               if any(str(i) in p.read_text(errors='replace') for p in Path('.github/workflows').glob('*.yml') if p.name not in {'delete-reviewed-parquet.yml','cleanup-parquet-diagnostics.yml','review-parquet-archive-contents.yml'}):
@@ -67,9 +73,9 @@ jobs:
           for i in backups: assert json.loads(gh(base+str(i)))['id']==i
           verify()
           p=Path('RESTORATION_CHECKPOINT.md')
-          p.write_text(p.read_text()+'\n## Удаление проверенных диагностических архивов\n\nУдалены и проверены по API: '+str(deleted)+'. Только технические JSON без сканирования строк URL и без кандидатов; SHA-256 сверены с run 48110994357. Все пять резервных копий и 554 файла сайта сохранены. Остальные архивы сохранены.\n')
+          p.write_text(p.read_text()+'\n## Удаление проверенных диагностических архивов\n\nУдалены и проверены по API: '+str(deleted)+'. Только технические JSON без сканирования строк URL и без кандидатов; SHA-256 сверены с run 48110994357. Все пять резервных копий и 554 файла сайта сохранены. Остальные архивы сохранены. Удалены завершённые сценарии: '+str(list(obsolete))+' .\n')
           git('add',str(p))
-          assert git('diff','--cached','--name-only').decode().strip()==str(p)
+          assert set(git('diff','--cached','--name-only').decode().splitlines())=={str(p)}|{'.github/workflows/'+n for n in obsolete}
           git('config','user.name','github-actions[bot]')
           git('config','user.email','41898282+github-actions[bot]@users.noreply.github.com')
           git('commit','-m','Record verified diagnostic artifact deletion')
