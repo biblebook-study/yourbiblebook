@@ -1,0 +1,37 @@
+name: Preserve verified study checkpoint
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/preserve-study-checkpoint.yml']
+permissions:
+  contents: write
+jobs:
+  preserve:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          set -eu
+          target=138b172808d7da38c465843197404b282e698010
+          tag=study-checkpoint-2026-12-08
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
+          git merge-base --is-ancestor "$target" HEAD
+          test -z "$(git diff --name-only "$target" HEAD -- . ':!.github' ':!RESTORATION_CHECKPOINT.md')"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null; then
+            git fetch origin "refs/tags/$tag:refs/tags/$tag"
+            test "$(git rev-parse "$tag^{commit}")" = "$target"
+          else
+            git tag -a "$tag" "$target" -m 'Verified study recovery checkpoint: 554 files, 309 HTML'
+            git push origin "refs/tags/$tag"
+          fi
+          test "$(git ls-remote origin "refs/tags/$tag^{}" | cut -f1)" = "$target"
+          printf '\n\n## Контрольная точка восстановления study — 8 декабря 2026\n\nGit-тег: %s\nКоммит восстановления: %s\n554 файла проверены SHA-256, 309 HTML. SHA-256 реестра: 341d9d9efc70fba791aec81679a37fb66ccbb9670af699604c3f4c28ffa28a1e.\nДля безопасного восстановления сначала получить тег и проверить содержимое в отдельной рабочей копии. Не перемещать и не переписывать main или study без отдельного разрешения. Тег хранится в том же репозитории и не заменяет независимую резервную копию. ZIP не создавался.\n' "$tag" "$target" >> RESTORATION_CHECKPOINT.md
+          git add -- RESTORATION_CHECKPOINT.md
+          test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+          git commit -m 'Record verified study recovery tag'
+          git push origin HEAD:refs/heads/study
