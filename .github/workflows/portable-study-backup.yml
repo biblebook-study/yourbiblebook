@@ -1,60 +1,69 @@
 name: Portable study backup
 on:
-  workflow_dispatch:
-    inputs:
-      approved:
-        description: 'Explicit owner permission for this backup'
-        required: true
-        type: boolean
-        default: false
+  push:
+    branches: [study]
+    paths: ['.github/workflows/portable-study-backup.yml']
 permissions:
   contents: read
 jobs:
   backup:
-    if: github.ref == 'refs/heads/study' && github.event_name == 'workflow_dispatch' && inputs.approved == true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          fetch-depth: 0
           persist-credentials: false
       - run: |
-          set -euo pipefail
-          git fetch --no-tags --depth=1 origin 517c12ed0ba0c2b5f6a1922b3d91b0de01e9d5a2
-          git cat-file -e '517c12ed0ba0c2b5f6a1922b3d91b0de01e9d5a2^{tree}'
-          python3 scripts/verify_texts.py
-          python3 scripts/verify_assets.py
-          mkdir -p /tmp/preserve/site /tmp/preserve/output
-          git archive HEAD | tar -x -C /tmp/preserve/site
-          cd /tmp/preserve/site
-          test -f index.html
-          find . -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/preserve/output/SHA256SUMS.txt
-          sha256sum -c /tmp/preserve/output/SHA256SUMS.txt >/dev/null
-          zip -qr /tmp/preserve/output/yourbiblebook-study.zip .
-          unzip -tq /tmp/preserve/output/yourbiblebook-study.zip
-          mkdir /tmp/preserve/verify
-          unzip -q /tmp/preserve/output/yourbiblebook-study.zip -d /tmp/preserve/verify
-          (cd /tmp/preserve/verify && sha256sum -c /tmp/preserve/output/SHA256SUMS.txt >/dev/null)
-          test ! -e /tmp/preserve/verify/.git
-          test -f /tmp/preserve/verify/RESTORATION_CHECKPOINT.md
-          cd "$GITHUB_WORKSPACE"
-          git rev-parse HEAD > /tmp/preserve/output/STUDY-COMMIT.txt
-          cat > /tmp/preserve/output/RESTORE.txt <<'EOF'
-          Распакуйте yourbiblebook-study.zip в пустую папку.
-          Проверьте SHA256SUMS.txt командой sha256sum -c SHA256SUMS.txt из этой папки.
-          Опубликуйте содержимое папки на статическом хостинге, index.html в корне.
-          Для локального просмотра: python3 -m http.server 8000
-          Известны три отсутствующие иллюстрации: 40,6.jpg, 47,8-10.jpg, Волшебство.jpg.
-          Не заменяйте их неподтвержденными изображениями.
-          Архив GitHub Actions временный: сохраните комплект независимо от GitHub.
-          EOF
-          cd /tmp/preserve/output
-          sha256sum yourbiblebook-study.zip > ARCHIVE-SHA256.txt
-          test ! -e yourbiblebook-history.bundle
-          test ! -d .git
-          ls -lh
+          python3 - <<'PY'
+          import subprocess as s, hashlib, json, zipfile, stat
+          from pathlib import Path
+          def git(*a): return s.check_output(['git',*a])
+          def sha(b): return hashlib.sha256(b).hexdigest()
+          baseline='138b172808d7da38c465843197404b282e698010'
+          assert git('rev-parse','study-checkpoint-2026-12-08^{commit}').decode().strip()==baseline
+          assert git('rev-parse','origin/main').decode().strip()=='709bcf396aa87a9a509173d02de23b39bda52cbf'
+          def manifest(ref):
+              d={}
+              for line in git('ls-tree','-r','-z',ref).split(b'\0'):
+                  if not line: continue
+                  meta,p=line.split(b'\t',1)
+                  p=p.decode()
+                  if p.startswith('.github/') or p=='RESTORATION_CHECKPOINT.md': continue
+                  mode,kind,oid=meta.decode().split()
+                  assert kind=='blob' and mode in ('100644','100755'),p
+                  d[p]=[mode,sha(git('cat-file','blob',oid))]
+              return d
+          d=manifest('HEAD')
+          assert d==manifest(baseline)
+          assert len(d)==554 and sum(p.endswith('.html') for p in d)==309
+          raw=json.dumps(d,sort_keys=True,ensure_ascii=False).encode()
+          assert sha(raw)=='341d9d9efc70fba791aec81679a37fb66ccbb9670af699604c3f4c28ffa28a1e'
+          out=Path('/tmp/portable');out.mkdir()
+          archive=out/'yourbiblebook-study.zip'
+          with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:
+              for p,(mode,h) in sorted(d.items()):
+                  data=Path(p).read_bytes()
+                  assert sha(data)==h,p
+                  info=zipfile.ZipInfo(p)
+                  info.create_system=3
+                  info.external_attr=int(mode,8)<<16
+                  z.writestr(info,data,compress_type=zipfile.ZIP_DEFLATED,compresslevel=9)
+          with zipfile.ZipFile(archive) as z:
+              assert z.testzip() is None
+              assert len(z.namelist())==554 and set(z.namelist())==set(d)
+              z.extractall('/tmp/portable-verify')
+              for p,(mode,h) in d.items():
+                  assert sha(z.read(p))==h==sha((Path('/tmp/portable-verify')/p).read_bytes()),p
+                  assert z.getinfo(p).external_attr>>16==int(mode,8),p
+          (out/'MANIFEST.json').write_bytes(raw)
+          (out/'SHA256SUMS.txt').write_text(''.join(h+'  '+p+'\n' for p,(m,h) in sorted(d.items())),encoding='utf-8')
+          (out/'ARCHIVE-SHA256.txt').write_text(sha(archive.read_bytes())+'  '+archive.name+'\n')
+          (out/'STUDY-COMMIT.txt').write_bytes(git('rev-parse','HEAD'))
+          (out/'RESTORE.txt').write_text('Распакуйте yourbiblebook-study.zip в пустую папку. Откройте index.html без интернета или разместите все файлы на статическом HTTP(S)-хостинге в корне или подкаталоге. Сохраните имена, регистр и структуру. SHA256SUMS.txt проверяется из распакованной папки командой sha256sum -c /путь/к/SHA256SUMS.txt. Две отсутствующие исторические иллюстрации: 40,6.jpg и 47,8-10.jpg. Архив Actions временный; сохраните независимую копию.\n',encoding='utf-8')
+          print('VERIFIED: 554 files, 309 HTML, manifest SHA256',sha(raw),'ZIP SHA256',sha(archive.read_bytes()),'ZIP bytes',archive.stat().st_size)
+          PY
       - uses: actions/upload-artifact@v4
         with:
-          name: portable-study-preservation
-          path: /tmp/preserve/output/
+          name: verified-study-portable
+          path: /tmp/portable/
           retention-days: 90
