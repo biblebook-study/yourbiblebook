@@ -1335,3 +1335,68 @@ ZIP пока не создавать. Поиск отсутствующих из
   }
 }
 Проверка объявленных шрифтов и их загрузки, не визуального соответствия. Авторские файлы не изменены.
+
+
+## Правила дальнейшей работы и диагностика FontAwesome
+
+Работать точно, ошибок не допускать. Проверять фактические результаты, не делать неподтверждённых выводов. Авторский сайт не изменять. Работать только с study через GitHub Actions. Обе ветки сохранить. ZIP не создавать. Поиск отсутствующих изображений не возобновлять. Подтверждённые результаты записывать в контрольную точку. Не повторять завершённые проверки без необходимости. Сохранность сайта — главный приоритет.
+Публикация 48084588019 подтверждена API.
+{
+  "pages": 309,
+  "font_sources": [
+    {
+      "url": "../_s/css/fonts/fontawesome-webfont.eot%3Fv=4.7.0",
+      "exists": false,
+      "bytes": null,
+      "signature": null
+    },
+    {
+      "url": "../_s/css/fonts/fontawesome-webfont.eot%3F",
+      "exists": false,
+      "bytes": null,
+      "signature": null
+    },
+    {
+      "url": "../_s/css/fonts/fontawesome-webfont.woff2%3Fv=4.7.0.html",
+      "exists": false,
+      "bytes": null,
+      "signature": null
+    },
+    {
+      "url": "../_s/css/fonts/fontawesome-webfont.woff%3Fv=4.7.0",
+      "exists": false,
+      "bytes": null,
+      "signature": null
+    },
+    {
+      "url": "../_s/css/fonts/fontawesome-webfont.ttf%3Fv=4.7.0.html",
+      "exists": false,
+      "bytes": null,
+      "signature": null
+    },
+    {
+      "url": "../_s/css/fonts/fontawesome-webfont.svg%3Fv=4.7.0",
+      "exists": false,
+      "bytes": null,
+      "signature": null
+    }
+  ],
+  "computed_usage": [],
+  "errors": [],
+  "failed_requests": [
+    [
+      "file:///home/runner/work/yourbiblebook/yourbiblebook/_s/css/fonts/fontawesome-webfont.woff2%3Fv=4.7.0.html",
+      "net::ERR_FILE_NOT_FOUND"
+    ],
+    [
+      "file:///home/runner/work/yourbiblebook/yourbiblebook/_s/css/fonts/fontawesome-webfont.woff%3Fv=4.7.0",
+      "net::ERR_FILE_NOT_FOUND"
+    ],
+    [
+      "file:///home/runner/work/yourbiblebook/yourbiblebook/_s/css/fonts/fontawesome-webfont.ttf%3Fv=4.7.0.html",
+      "net::ERR_FILE_NOT_FOUND"
+    ]
+  ],
+  "forced_load": "NetworkError: A network error occurred."
+}
+Диагностика вычисленных CSS-стилей в Chromium file://; визуальное соответствие не оценивалось.
