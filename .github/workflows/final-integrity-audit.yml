@@ -18,7 +18,8 @@ jobs:
           import subprocess as s,hashlib,json
           from pathlib import Path
           def git(*args):return s.check_output(['git',*args])
-          baseline='454ddd801d793da042bb7be5ac368911646204d7'
+          baseline='138b172808d7da38c465843197404b282e698010'
+          assert git('rev-parse','study-checkpoint-2026-12-08^{commit}').decode().strip()==baseline
           def manifest(ref):
               result={}
               for line in git('ls-tree','-r','-z',ref).split(b'\0'):
@@ -38,17 +39,20 @@ jobs:
           print(json.dumps(report,ensure_ascii=False,indent=2))
           Path('/tmp/integrity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
           assert not (changed or added or removed or working),report
+          assert len(a)==len(b)==554 and report['html']==309
+          assert report['manifest_sha256']=='341d9d9efc70fba791aec81679a37fb66ccbb9670af699604c3f4c28ffa28a1e'
           PY
       - run: |
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
           python - <<'PY'
           from pathlib import Path
           p=Path('RESTORATION_CHECKPOINT.md')
-          p.write_text(p.read_text()+'\n\n## Итоговая проверка целостности и готовности study\n\n'+Path('/tmp/integrity.json').read_text()+'\nЗаключение по ранее записанным проверкам: 309/309 страниц открываются в file://, корне HTTP и подкаталоге; проверенные переходы раскрывающегося меню работают; PT Sans и Oranienbaum загружаются; слайдер загружает 7 изображений и автоматически переключается. В проверенных загрузках не обнаружено внешних запросов и признаков рекламы/аналитики. Ограничения: два отсутствующих изображения 40,6.jpg и 47,8-10.jpg; FontAwesome не загружается, в проверенных состояниях его использование не обнаружено; не все взаимодействия и визуальное соответствие историческому оригиналу проверены. Ветка пригодна для автономного чтения и статического хостинга в пределах проверок. Сравнение SHA256 подтверждает неизменность относительно проверенной версии study, не идентичность оригиналу 2022 года. ZIP не создавался, поиск не возобновлялся.\n')
+          p.write_text(p.read_text()+'\n\n## Итоговая проверка целостности и готовности study\n\n'+Path('/tmp/integrity.json').read_text()+'\nЗаключение по ранее записанным проверкам: 309/309 страниц открываются в file://, корне HTTP и подкаталоге; проверенные переходы раскрывающегося меню работают; PT Sans и Oranienbaum загружаются; слайдер загружает 7 изображений и автоматически переключается. В проверенных загрузках не обнаружено внешних запросов и признаков рекламы/аналитики. Ограничения: два отсутствующих изображения 40,6.jpg и 47,8-10.jpg; FontAwesome не загружается, в проверенных состояниях его использование не обнаружено; не все взаимодействия и визуальное соответствие историческому оригиналу проверены. Ветка пригодна для автономного чтения и статического хостинга в пределах проверок. Сравнение SHA256 подтверждает неизменность относительно проверенной версии study, не идентичность оригиналу 2022 года. Условия универсального размещения: статический HTTP(S)-хостинг без серверного приложения и базы данных; сохранить все пути, регистр, кириллические имена, UTF-8 и структуру каталогов; не выполнять преобразование HTML или ресурсов. Для автономного чтения открыть index.html через file://; для хостинга разместить содержимое сайта в корне или подкаталоге. Совместимость с каждым конкретным хостингом не гарантируется без проверки его конфигурации. ZIP не создавался, поиск не возобновлялся.\n')
           PY
           git add -- RESTORATION_CHECKPOINT.md
           test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit -m 'Record final integrity and portability conclusion'
+          test "$(git ls-remote origin refs/heads/study | cut -f1)" = "$(git rev-parse HEAD^)"
           git push origin HEAD:refs/heads/study
