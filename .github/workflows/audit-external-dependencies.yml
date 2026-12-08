@@ -1,0 +1,84 @@
+name: Audit ads analytics and external dependencies
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/audit-external-dependencies.yml']
+permissions:
+  contents: write
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+      - run: pip install playwright beautifulsoup4 && python -m playwright install --with-deps chromium
+      - run: |
+          python - <<'PY'
+          import json,re,collections
+          from pathlib import Path
+          from bs4 import BeautifulSoup
+          from urllib.parse import urlsplit
+          from playwright.sync_api import sync_playwright
+          root=Path.cwd()
+          pages=sorted(root.rglob('*.html'))
+          active=[]; links=collections.Counter(); disabled=collections.Counter(); markers=[]; code_urls=[]
+          pattern=re.compile(r'adsense|adsbygoogle|googlesyndication|doubleclick|google-analytics|googletagmanager|metrika|mc\.yandex|between.digital|setupad|top\.mail\.ru|liveinternet|facebook\.net|\bgtag\s*\(|\bym\s*\(',re.I)
+          def external(v):return isinstance(v,str) and bool(re.match(r'^(https?:)?//',v.strip(),re.I))
+          for p in pages:
+              rel=str(p.relative_to(root))
+              soup=BeautifulSoup(p.read_bytes(),'html.parser')
+              for t in soup.find_all(True):
+                  for a,v in t.attrs.items():
+                      if not isinstance(v,str):continue
+                      if external(v):
+                          if a.startswith('data-'):disabled[urlsplit(v).netloc]+=1
+                          elif t.name=='a' and a=='href':links[urlsplit(v).netloc]+=1
+                          elif a in ('src','href','action','poster','data','ping','background'):active.append([rel,t.name,a,v])
+                      if a in ('srcset','style','ping') and re.search(r'https?://|//[a-z]',v):active.append([rel,t.name,a,v[:500]])
+                  if t.name=='script' and t.string:
+                      for m in pattern.finditer(t.string):markers.append([rel,'inline script',m.group()])
+                  if t.name=='meta' and str(t.get('http-equiv','')).lower()=='refresh':active.append([rel,'meta','refresh',t.get('content')])
+              for m in pattern.finditer(p.read_text(errors='replace')):markers.append([rel,'raw HTML',m.group()])
+          for p in sorted(root.rglob('*')):
+              if p.suffix.lower() not in ('.js','.css','.mjs','.svg'):continue
+              rel=str(p.relative_to(root));s=p.read_text(errors='replace')
+              for m in pattern.finditer(s):markers.append([rel,'source',m.group()])
+              for m in re.finditer(r'https?://[^\s"\x27<>\\)]+',s):code_urls.append([rel,m.group()[:300]])
+              for m in re.finditer(r'url\(\s*["\x27]?((?:https?:)?//[^)]+)',s,re.I):active.append([rel,'CSS/SVG','url',m.group(1)[:300]])
+          network=[];errors=[]
+          with sync_playwright() as pw:
+              browser=pw.chromium.launch()
+              ctx=browser.new_context(service_workers='block')
+              current=['']
+              def route(r):
+                  if r.request.url.startswith(('http:','https:')):
+                      network.append([current[0],r.request.resource_type,r.request.url]);r.abort()
+                  else:r.continue_()
+              ctx.route('**/*',route)
+              page=ctx.new_page()
+              for p in pages:
+                  current[0]=str(p.relative_to(root))
+                  try:page.goto(p.as_uri(),wait_until='load',timeout=15000)
+                  except Exception as e:errors.append([current[0],str(e)[:250]])
+              current[0]='index.html (delayed)'
+              page.goto((root/'index.html').as_uri())
+              page.wait_for_timeout(8000)
+              browser.close()
+          report={'pages':len(pages),'active_external_attributes':active,'external_author_link_domains':dict(links),'data_attribute_domains':dict(disabled),'ad_analytics_marker_counts':dict(collections.Counter((x[1]+': '+x[2].lower()) for x in markers)),'marker_examples':markers[:100],'code_url_count':len(code_urls),'code_urls':code_urls[:150],'blocked_network_requests':network,'navigation_errors':errors}
+          Path('/tmp/external-audit.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          print(json.dumps(report,ensure_ascii=False))
+          PY
+      - run: |
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          p.write_text(p.read_text()+'\n\n## Проверка рекламы, аналитики и внешних зависимостей\n\n'+Path('/tmp/external-audit.json').read_text()+'\nСтатическая проверка и загрузка Chromium file:// с блокировкой HTTP(S); главная страница дополнительно 8 секунд. Совпадения строк не доказывают активность. Не проверены все возможные взаимодействия и отложенные события. Авторские файлы не изменены.\n')
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Record external dependency audit'
+          git push origin HEAD:refs/heads/study
