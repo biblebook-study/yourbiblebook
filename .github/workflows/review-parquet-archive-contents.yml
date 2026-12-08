@@ -1,0 +1,43 @@
+name: Review remaining Parquet archive contents
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/review-parquet-archive-contents.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import subprocess as s,json,zipfile,io,time,hashlib
+          for i in [16086801357,16086612331,16086202495,16084966630,16082763586]:
+              for attempt in range(3):
+                  try:
+                      data=s.check_output(['gh','api',f'repos/biblebook-study/yourbiblebook/actions/artifacts/{i}/zip'])
+                      break
+                  except s.CalledProcessError:
+                      time.sleep(3)
+              else:
+                  print(i,'unavailable'); continue
+              z=zipfile.ZipFile(io.BytesIO(data))
+              print(i,[(x.filename,x.file_size) for x in z.infolist()])
+              for x in z.infolist():
+                  if x.is_dir() or not x.filename.endswith('.json'): continue
+                  v=json.loads(z.read(x))
+                  print('JSON',x.filename,'SHA256',hashlib.sha256(z.read(x)).hexdigest())
+                  if isinstance(v,dict):
+                      print('keys',list(v))
+                      for k,val in v.items():
+                          if isinstance(val,(list,dict)): print(k,type(val).__name__,len(val),str(val)[:1200])
+                          else: print(k,str(val)[:500])
+                  else: print(type(v).__name__,str(v)[:2000])
+          PY
