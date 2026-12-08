@@ -1,0 +1,54 @@
+name: Final integrity and portability conclusion
+on:
+  push:
+    branches: [study]
+    paths: ['.github/workflows/final-integrity-audit.yml']
+permissions:
+  contents: write
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: study
+          fetch-depth: 0
+      - run: |
+          python - <<'PY'
+          import subprocess as s,hashlib,json
+          from pathlib import Path
+          def git(*args):return s.check_output(['git',*args])
+          baseline='454ddd801d793da042bb7be5ac368911646204d7'
+          def manifest(ref):
+              result={}
+              for line in git('ls-tree','-r','-z',ref).split(b'\0'):
+                  if not line:continue
+                  meta,path=line.split(b'\t',1)
+                  name=path.decode()
+                  if name.startswith('.github/') or name=='RESTORATION_CHECKPOINT.md':continue
+                  mode,kind,oid=meta.decode().split()
+                  if kind!='blob':raise RuntimeError(name)
+                  result[name]=[mode,hashlib.sha256(git('cat-file','blob',oid)).hexdigest()]
+              return result
+          a=manifest(baseline);b=manifest('HEAD')
+          changed=[p for p in a.keys()&b.keys() if a[p]!=b[p]]
+          added=sorted(b.keys()-a.keys());removed=sorted(a.keys()-b.keys())
+          working=[p for p,(mode,h) in b.items() if not Path(p).is_file() or hashlib.sha256(Path(p).read_bytes()).hexdigest()!=h]
+          report={'baseline':baseline,'head':git('rev-parse','HEAD').decode().strip(),'baseline_files':len(a),'current_files':len(b),'html':sum(p.endswith('.html') for p in b),'unchanged':len(a.keys()&b.keys())-len(changed),'changed':sorted(changed),'added':added,'removed':removed,'working_tree_mismatch':working,'manifest_sha256':hashlib.sha256(json.dumps(b,sort_keys=True,ensure_ascii=False).encode()).hexdigest(),'scope':'All tracked blobs except .github/ and RESTORATION_CHECKPOINT.md; comparison to previously tested study, not historical original.'}
+          print(json.dumps(report,ensure_ascii=False,indent=2))
+          Path('/tmp/integrity.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
+          assert not (changed or added or removed or working),report
+          PY
+      - run: |
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = 709bcf396aa87a9a509173d02de23b39bda52cbf
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('RESTORATION_CHECKPOINT.md')
+          p.write_text(p.read_text()+'\n\n## Итоговая проверка целостности и готовности study\n\n'+Path('/tmp/integrity.json').read_text()+'\nЗаключение по ранее записанным проверкам: 309/309 страниц открываются в file://, корне HTTP и подкаталоге; проверенные переходы раскрывающегося меню работают; PT Sans и Oranienbaum загружаются; слайдер загружает 7 изображений и автоматически переключается. В проверенных загрузках не обнаружено внешних запросов и признаков рекламы/аналитики. Ограничения: два отсутствующих изображения 40,6.jpg и 47,8-10.jpg; FontAwesome не загружается, в проверенных состояниях его использование не обнаружено; не все взаимодействия и визуальное соответствие историческому оригиналу проверены. Ветка пригодна для автономного чтения и статического хостинга в пределах проверок. Сравнение SHA256 подтверждает неизменность относительно проверенной версии study, не идентичность оригиналу 2022 года. ZIP не создавался, поиск не возобновлялся.\n')
+          PY
+          git add -- RESTORATION_CHECKPOINT.md
+          test "$(git diff --cached --name-only)" = RESTORATION_CHECKPOINT.md
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Record final integrity and portability conclusion'
+          git push origin HEAD:refs/heads/study
